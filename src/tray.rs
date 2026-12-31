@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP,
 };
 
-use crate::config::Settings;
+use crate::config::{NotchTheme, Settings};
 use crate::system::{to_wide, MonitorInfo};
 
 pub const WM_TRAY_ICON: u32 = WM_APP + 10;
@@ -27,6 +27,11 @@ pub const CMD_SIZE_100: usize = 1010;
 pub const CMD_SIZE_115: usize = 1011;
 pub const CMD_SIZE_130: usize = 1012;
 pub const CMD_SIZE_150: usize = 1013;
+pub const CMD_THEME_DARK: usize = 1020;
+pub const CMD_THEME_GLASS: usize = 1021;
+pub const CMD_THEME_GRAPHITE: usize = 1022;
+pub const CMD_THEME_GREY: usize = 1023;
+pub const CMD_THEME_MIDNIGHT: usize = 1024;
 pub const CMD_DISPLAY_BASE: usize = 1100;
 
 pub struct TrayIcon {
@@ -101,6 +106,22 @@ impl TrayIcon {
 
             let f_min = if settings.minimal { MF_CHECKED } else { MF_UNCHECKED };
             let _ = AppendMenuW(menu, MF_STRING | f_min, CMD_MINIMAL, w!("Minimal notch"));
+
+            // Notch theme submenu
+            if let Ok(sub_theme) = CreatePopupMenu() {
+                for (cmd, th, label) in [
+                    (CMD_THEME_DARK, NotchTheme::DarkBlack, "Dark Black (Classic)"),
+                    (CMD_THEME_GLASS, NotchTheme::Glass, "Translucent Glass"),
+                    (CMD_THEME_GRAPHITE, NotchTheme::Graphite, "Graphite"),
+                    (CMD_THEME_GREY, NotchTheme::Grey, "Slate Grey"),
+                    (CMD_THEME_MIDNIGHT, NotchTheme::Midnight, "Midnight Blue"),
+                ] {
+                    let chk = if settings.theme == th { MF_CHECKED } else { MF_UNCHECKED };
+                    let wl = to_wide(label);
+                    let _ = AppendMenuW(sub_theme, MF_STRING | chk, cmd, PCWSTR(wl.as_ptr()));
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, sub_theme.0 as usize, w!("Theme"));
+            }
 
             // Notch size submenu
             if let Ok(sub_size) = CreatePopupMenu() {

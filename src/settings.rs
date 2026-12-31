@@ -5,31 +5,31 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, RegisterClassExW,
-    SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, PostMessageW,
+    RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW,
     CS_VREDRAW, GWLP_USERDATA, HTCAPTION, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE,
-    SWP_NOSIZE, SW_HIDE, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    SWP_NOSIZE, SW_HIDE, SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::config::{AiProvider, NotchStyle, PageId, Settings, APP_URL, APP_VERSION};
+use crate::config::{AiProvider, NotchStyle, NotchTheme, PageId, Settings, APP_URL, APP_VERSION};
 use crate::gfx::{rect_contains, Color, FontWeight, GfxContext, TextAlign, WindowSurface};
 use crate::hotkey::format_hotkey;
 use crate::prayer::{CITIES, PRAYER_METHODS};
-use crate::system::{
-    get_clipboard_text, open_target, set_startup_enabled, MonitorInfo,
-};
+use crate::system::{get_clipboard_text, open_target, set_startup_enabled, MonitorInfo};
 use crate::widgets::WIDGET_CATALOG;
 
-const SET_W: u32 = 700;
-const SET_H: u32 = 510;
+const SET_W: u32 = 654;
+const SET_H: u32 = 600;
+const SIDEBAR_W: f32 = 182.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
     Pages,
-    MusicWidgets,
+    MusicToday,
+    Widgets,
     AiShortcuts,
     TodoNotes,
     PomoWater,
@@ -42,8 +42,9 @@ impl SettingsTab {
         &[
             (SettingsTab::General, "General & Notch"),
             (SettingsTab::Pages, "Pages & Order"),
-            (SettingsTab::MusicWidgets, "Music & Widgets"),
-            (SettingsTab::AiShortcuts, "Ask AI & Shortcuts"),
+            (SettingsTab::MusicToday, "Music & Today"),
+            (SettingsTab::Widgets, "Widgets"),
+            (SettingsTab::AiShortcuts, "Ask AI & Keys"),
             (SettingsTab::TodoNotes, "To-do & Notes"),
             (SettingsTab::PomoWater, "Pomodoro & Water"),
             (SettingsTab::PrayerShelf, "Prayer & Shelf"),
@@ -55,9 +56,13 @@ impl SettingsTab {
 #[derive(Debug, Clone)]
 pub enum SettingsAction {
     None,
-    Changed { re_register_hotkeys: bool, resize_notch: bool },
+    Changed {
+        re_register_hotkeys: bool,
+        resize_notch: bool,
+    },
     PasteAiKey,
     PasteCalendarLink,
+    UpdateWaterGoal(i32),
     OpenTour,
     OpenDataFolder,
 }
@@ -72,12 +77,15 @@ struct HitItem {
     arg: usize,
 }
 
+/// Settings window matching Nusa's `654x600` (`182px` sidebar) layout (`settings_wnd.txt`).
 pub struct SettingsWindow {
     pub hwnd: HWND,
+    pub main_hwnd: HWND,
     pub surface: Option<WindowSurface>,
     pub visible: bool,
     pub tab: SettingsTab,
-    pub capturing_hk: Option<usize>, // 0=ask,1=sel,2=ocr,3=note
+    pub capturing_hk: Option<usize>,
+    pub scroll_y: f32,
     hits: Vec<HitItem>,
     pub pending_actions: Vec<SettingsAction>,
     pub key_status: String,
@@ -86,7 +94,7 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn new(gfx: &GfxContext) -> Option<Box<Self>> {
+    pub fn new(gfx: &GfxContext, main_hwnd: HWND) -> Option<Box<Self>> {
         unsafe {
             let hinst = GetModuleHandleW(None).ok()?;
             let cls = w!("DexNotchSettings");
@@ -128,10 +136,12 @@ impl SettingsWindow {
 
             let mut b = Box::new(Self {
                 hwnd,
+                main_hwnd,
                 surface,
                 visible: false,
                 tab: SettingsTab::General,
                 capturing_hk: None,
+                scroll_y: 0.0,
                 hits: Vec::new(),
                 pending_actions: Vec::new(),
                 key_status: String::new(),
@@ -143,13 +153,21 @@ impl SettingsWindow {
         }
     }
 
-    pub fn open(&mut self, gfx: &GfxContext, settings: &Settings, monitors: &[MonitorInfo], has_ai_key: bool, cal_connected: bool) {
+    pub fn open(
+        &mut self,
+        gfx: &GfxContext,
+        settings: &Settings,
+        monitors: &[MonitorInfo],
+        has_ai_key: bool,
+        cal_connected: bool,
+        water_goal_ml: i32,
+    ) {
         self.visible = true;
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
             let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
         }
-        self.draw(gfx, settings, monitors, has_ai_key, cal_connected);
+        self.draw(gfx, settings, monitors, has_ai_key, cal_connected, water_goal_ml);
     }
 
     pub fn draw(
@@ -159,57 +177,45 @@ impl SettingsWindow {
         monitors: &[MonitorInfo],
         has_ai_key: bool,
         cal_connected: bool,
+        water_goal_ml: i32,
     ) {
         if !self.visible {
             return;
         }
         self.hits.clear();
         let Some(surf) = self.surface.as_ref() else { return };
-        surf.update_glass_clip(gfx, 0.0, 0.0, SET_W as f32, SET_H as f32, 20.0, 0.94);
+        let w = SET_W as f32;
+        let h = SET_H as f32;
+        surf.update_glass_clip(gfx, 0.0, 0.0, w, h, 18.0, 0.94);
         surf.begin_draw();
 
-        // Background
-        surf.fill_round_rect(
-            0.0,
-            0.0,
-            SET_W as f32,
-            SET_H as f32,
-            20.0,
-            Color::rgba(14, 17, 24, 0.96),
-        );
-        surf.stroke_round_rect(
-            0.5,
-            0.5,
-            SET_W as f32 - 1.0,
-            SET_H as f32 - 1.0,
-            20.0,
-            1.0,
-            Color::rgba(255, 255, 255, 0.12),
-        );
+        // Main surface matching Nusa (`654x600`, `182px` sidebar)
+        surf.fill_round_rect(0.0, 0.0, w, h, 18.0, Color::rgb(16, 17, 21));
+        surf.fill_round_rect(8.0, 8.0, SIDEBAR_W - 8.0, h - 16.0, 12.0, Color::rgba(255, 255, 255, 0.03));
+        surf.draw_line(SIDEBAR_W + 4.0, 12.0, SIDEBAR_W + 4.0, h - 12.0, 0.7, Color::rgba(255, 255, 255, 0.07));
+        surf.stroke_round_rect_rim(0.5, 0.5, w - 1.0, h - 1.0, 18.0, 0.9, 0.85);
 
-        // Sidebar
-        surf.fill_round_rect(10.0, 10.0, 174.0, SET_H as f32 - 20.0, 14.0, Color::rgba(255, 255, 255, 0.04));
         surf.draw_text(
             gfx,
             "DexNotch",
-            24.0,
+            22.0,
             20.0,
-            140.0,
-            28.0,
+            144.0,
+            26.0,
             17.0,
             FontWeight::Bold,
             TextAlign::Left,
-            Color::rgb(46, 216, 198),
+            Color::rgb(255, 255, 255),
             false,
         );
         surf.draw_text(
             gfx,
-            &format!("v{} Open Source", APP_VERSION),
-            24.0,
+            &format!("v{} · All Features Free", APP_VERSION),
+            22.0,
             44.0,
-            140.0,
+            150.0,
             16.0,
-            11.0,
+            10.5,
             FontWeight::Regular,
             TextAlign::Left,
             Color::rgba(255, 255, 255, 0.45),
@@ -217,66 +223,73 @@ impl SettingsWindow {
         );
 
         for (idx, (t, label)) in SettingsTab::all().iter().enumerate() {
-            let y = 76.0 + idx as f32 * 42.0;
+            let y = 74.0 + idx as f32 * 38.0;
             let active = *t == self.tab;
             if active {
-                surf.fill_round_rect(18.0, y, 158.0, 34.0, 10.0, Color::rgba(46, 216, 198, 0.18));
+                surf.fill_round_rect(14.0, y, SIDEBAR_W - 20.0, 32.0, 9.0, Color::rgba(10, 132, 255, 0.22));
             }
             surf.draw_text(
                 gfx,
                 label,
-                28.0,
+                24.0,
                 y,
-                142.0,
-                34.0,
+                SIDEBAR_W - 36.0,
+                32.0,
                 12.5,
                 if active { FontWeight::SemiBold } else { FontWeight::Regular },
                 TextAlign::Left,
-                if active {
-                    Color::rgb(110, 235, 220)
-                } else {
-                    Color::rgba(235, 240, 248, 0.78)
-                },
+                if active { Color::rgb(255, 255, 255) } else { Color::rgba(255, 255, 255, 0.68) },
                 false,
             );
             self.hits.push(HitItem {
-                x: 18.0,
+                x: 14.0,
                 y,
-                w: 158.0,
-                h: 34.0,
+                w: SIDEBAR_W - 20.0,
+                h: 32.0,
                 id: "tab",
                 arg: idx,
             });
         }
 
-        // Close button top-right
-        surf.fill_circle(SET_W as f32 - 26.0, 26.0, 12.0, Color::rgba(255, 255, 255, 0.08));
+        // Bottom sidebar shortcut pill: Data Folder
+        surf.fill_round_rect(14.0, h - 46.0, SIDEBAR_W - 20.0, 30.0, 9.0, Color::rgba(255, 255, 255, 0.05));
         surf.draw_text(
             gfx,
-            "×",
-            SET_W as f32 - 38.0,
+            "Open Data Folder",
             14.0,
-            24.0,
-            24.0,
-            14.0,
-            FontWeight::Bold,
+            h - 46.0,
+            SIDEBAR_W - 20.0,
+            30.0,
+            11.0,
+            FontWeight::Medium,
             TextAlign::Center,
-            Color::rgba(255, 255, 255, 0.8),
+            Color::rgba(255, 255, 255, 0.72),
             false,
         );
         self.hits.push(HitItem {
-            x: SET_W as f32 - 40.0,
-            y: 12.0,
+            x: 14.0,
+            y: h - 46.0,
+            w: SIDEBAR_W - 20.0,
+            h: 30.0,
+            id: "data_dir",
+            arg: 0,
+        });
+
+        // Close button top-right
+        surf.fill_circle(w - 24.0, 24.0, 12.0, Color::rgba(255, 255, 255, 0.08));
+        surf.draw_line(w - 28.0, 20.0, w - 20.0, 28.0, 1.6, Color::rgba(255, 255, 255, 0.8));
+        surf.draw_line(w - 28.0, 28.0, w - 20.0, 20.0, 1.6, Color::rgba(255, 255, 255, 0.8));
+        self.hits.push(HitItem {
+            x: w - 38.0,
+            y: 10.0,
             w: 28.0,
             h: 28.0,
             id: "close",
             arg: 0,
         });
 
-        let cx = 202.0;
-        let cw = SET_W as f32 - cx - 22.0;
-        let mut y = 24.0;
-
+        let cx = SIDEBAR_W + 20.0;
+        let cw = w - cx - 20.0;
         let tab_title = SettingsTab::all()
             .iter()
             .find(|(t, _)| *t == self.tab)
@@ -286,125 +299,134 @@ impl SettingsWindow {
             gfx,
             tab_title,
             cx,
-            y,
+            18.0,
             cw - 40.0,
-            28.0,
+            30.0,
             18.0,
             FontWeight::Bold,
             TextAlign::Left,
-            Color::rgb(248, 250, 255),
+            Color::rgb(255, 255, 255),
             false,
         );
-        y += 42.0;
 
-        // Helper closures for UI rows
         let mut hits = std::mem::take(&mut self.hits);
+        let mut y = 60.0 - self.scroll_y;
+        let clip_pushed = surf.push_round_clip(gfx, cx - 2.0, 56.0, cw + 4.0, h - 68.0, 4.0);
+
         let draw_toggle = |hits: &mut Vec<HitItem>, y: &mut f32, label: &str, sub: &str, on: bool, id: &'static str, arg: usize| {
-            surf.fill_round_rect(cx, *y, cw, 44.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+            surf.fill_round_rect(cx, *y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
             surf.draw_text(
                 gfx,
                 label,
                 cx + 12.0,
-                *y + 4.0,
-                cw - 80.0,
+                *y + 5.0,
+                cw - 76.0,
                 20.0,
                 13.0,
                 FontWeight::SemiBold,
                 TextAlign::Left,
-                Color::rgb(240, 244, 252),
+                Color::rgb(255, 255, 255),
                 false,
             );
             surf.draw_text(
                 gfx,
                 sub,
                 cx + 12.0,
-                *y + 22.0,
-                cw - 80.0,
+                *y + 24.0,
+                cw - 76.0,
                 18.0,
-                11.0,
+                10.5,
                 FontWeight::Regular,
                 TextAlign::Left,
                 Color::rgba(255, 255, 255, 0.50),
                 false,
             );
-            let tx = cx + cw - 52.0;
-            let ty = *y + 11.0;
+            let tx = cx + cw - 50.0;
+            let ty = *y + 12.0;
             surf.fill_round_rect(
                 tx,
                 ty,
-                40.0,
+                38.0,
                 22.0,
                 11.0,
-                if on { Color::rgb(46, 216, 198) } else { Color::rgba(255, 255, 255, 0.16) },
+                if on { Color::rgb(10, 132, 255) } else { Color::rgba(255, 255, 255, 0.16) },
             );
             surf.fill_circle(
-                if on { tx + 29.0 } else { tx + 11.0 },
+                if on { tx + 27.0 } else { tx + 11.0 },
                 ty + 11.0,
                 8.0,
                 Color::rgb(255, 255, 255),
             );
-            hits.push(HitItem { x: cx, y: *y, w: cw, h: 44.0, id, arg });
-            *y += 50.0;
+            hits.push(HitItem { x: cx, y: *y, w: cw, h: 46.0, id, arg });
+            *y += 52.0;
         };
 
         let draw_pills = |hits: &mut Vec<HitItem>, y: &mut f32, label: &str, opts: &[(&str, usize)], selected: usize, id: &'static str| {
-            surf.fill_round_rect(cx, *y, cw, 44.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+            surf.fill_round_rect(cx, *y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
             surf.draw_text(
                 gfx,
                 label,
                 cx + 12.0,
                 *y,
-                150.0,
-                44.0,
+                148.0,
+                46.0,
                 13.0,
                 FontWeight::SemiBold,
                 TextAlign::Left,
-                Color::rgb(240, 244, 252),
+                Color::rgb(255, 255, 255),
                 false,
             );
             let mut px = cx + cw - 10.0;
             for &(olabel, oval) in opts.iter().rev() {
-                let pw = (olabel.len() as f32 * 7.2 + 18.0).max(46.0);
+                let pw = (olabel.len() as f32 * 7.2 + 18.0).max(44.0);
                 px -= pw;
                 let active = oval == selected;
                 surf.fill_round_rect(
                     px,
-                    *y + 9.0,
+                    *y + 10.0,
                     pw,
                     26.0,
                     13.0,
-                    if active { Color::rgb(46, 216, 198) } else { Color::rgba(255, 255, 255, 0.10) },
+                    if active { Color::rgb(10, 132, 255) } else { Color::rgba(255, 255, 255, 0.10) },
                 );
                 surf.draw_text(
                     gfx,
                     olabel,
                     px,
-                    *y + 9.0,
+                    *y + 10.0,
                     pw,
                     26.0,
-                    11.5,
+                    11.0,
                     FontWeight::SemiBold,
                     TextAlign::Center,
-                    if active { Color::rgb(12, 16, 22) } else { Color::rgb(230, 236, 245) },
+                    Color::rgb(255, 255, 255),
                     false,
                 );
-                hits.push(HitItem { x: px, y: *y + 9.0, w: pw, h: 26.0, id, arg: oval });
+                hits.push(HitItem { x: px, y: *y + 10.0, w: pw, h: 26.0, id, arg: oval });
                 px -= 6.0;
             }
-            *y += 50.0;
+            *y += 52.0;
         };
 
         match self.tab {
             SettingsTab::General => {
-                draw_toggle(&mut hits, &mut y, "Start with Windows", "Launch DexNotch automatically when you sign in", s.startup, "startup", 0);
+                let th_idx = match s.theme {
+                    NotchTheme::DarkBlack => 0,
+                    NotchTheme::Glass => 1,
+                    NotchTheme::Graphite => 2,
+                    NotchTheme::Grey => 3,
+                    NotchTheme::Midnight => 4,
+                };
                 draw_pills(
                     &mut hits,
                     &mut y,
-                    "Notch size",
-                    &[("100%", 100), ("115%", 115), ("130%", 130), ("150%", 150)],
-                    s.size as usize,
-                    "size",
+                    "Theme",
+                    &[("Black", 0), ("Glass", 1), ("Graphite", 2), ("Grey", 3), ("Midnight", 4)],
+                    th_idx,
+                    "theme",
                 );
+                draw_toggle(&mut hits, &mut y, "Translucent Glass", "Frosted HostBackdrop blur behind expanded notch", s.glass, "glass", 0);
+                draw_pills(&mut hits, &mut y, "Glass opacity", &[("35%", 35), ("65%", 65), ("85%", 85)], s.glass_tint as usize, "glass_tint");
                 draw_pills(
                     &mut hits,
                     &mut y,
@@ -413,21 +435,30 @@ impl SettingsWindow {
                     if s.notch_style == NotchStyle::Floating { 1 } else { 0 },
                     "style",
                 );
-                draw_toggle(&mut hits, &mut y, "Frosted Glass", "Translucent host backdrop behind the open notch", s.glass, "glass", 0);
-                draw_toggle(&mut hits, &mut y, "Minimal notch", "Smaller pill when nothing is playing", s.minimal, "minimal", 0);
-                draw_toggle(&mut hits, &mut y, "DexNotch mascot", "A tiny animated companion that lives in the notch", s.pet, "pet", 0);
-                draw_toggle(&mut hits, &mut y, "Hide in full screen", "Auto-hide during games, videos & presentations", s.hide_fullscreen, "hide_fs", 0);
-                let disp_opts: Vec<(String, usize)> = monitors.iter().enumerate().map(|(i, _)| (format!("D{}", i + 1), i)).collect();
+                draw_pills(
+                    &mut hits,
+                    &mut y,
+                    "Notch size",
+                    &[("100%", 100), ("115%", 115), ("130%", 130), ("150%", 150)],
+                    s.size as usize,
+                    "size",
+                );
+                draw_toggle(&mut hits, &mut y, "Start with Windows", "Launch DexNotch automatically when you sign in", s.startup, "startup", 0);
+                draw_toggle(&mut hits, &mut y, "Minimal notch", "Compact idle pill when nothing is playing", s.minimal, "minimal", 0);
+                draw_toggle(&mut hits, &mut y, "Mascot eyes", "Animated glowing eyes living inside the notch", s.pet, "pet", 0);
+                draw_toggle(&mut hits, &mut y, "Hide in full screen", "Auto-hide during full-screen games & video", s.hide_fullscreen, "hide_fs", 0);
+                let disp_opts: Vec<(String, usize)> = monitors.iter().enumerate().map(|(i, _)| (format!("Display {}", i + 1), i)).collect();
                 let refs: Vec<(&str, usize)> = disp_opts.iter().map(|(l, i)| (l.as_str(), *i)).collect();
                 draw_pills(&mut hits, &mut y, "Notch screen", &refs, s.display, "display");
             }
             SettingsTab::Pages => {
-                draw_toggle(&mut hits, &mut y, "Open notch on click", "Click to open instead of hover", s.open_click, "open_click", 0);
-                draw_toggle(&mut hits, &mut y, "Clock & status ring", "Show time and live status ring when closed", s.show_clock, "clock_ring", 0);
-                draw_toggle(&mut hits, &mut y, "Fast animations", "Snappier spring transitions", s.fast_animations, "fast_anim", 0);
+                draw_toggle(&mut hits, &mut y, "Open notch on click", "Require click instead of hover to expand", s.open_click, "open_click", 0);
+                draw_toggle(&mut hits, &mut y, "Clock & status ring", "Show time and live status ring in idle pill", s.show_clock, "clock_ring", 0);
+                draw_toggle(&mut hits, &mut y, "Page names on dot hover", "Show page title pill when hovering bottom dots", s.page_icons, "page_icons", 0);
+                draw_toggle(&mut hits, &mut y, "Fast animations", "Increase spring stiffness for snappier transitions", s.fast_animations, "fast_anim", 0);
                 surf.draw_text(
                     gfx,
-                    "Pages in your notch (click to show/hide, arrows to reorder):",
+                    "Reorder or toggle notch pages:",
                     cx,
                     y,
                     cw,
@@ -440,9 +471,6 @@ impl SettingsWindow {
                 );
                 y += 26.0;
                 for (idx, &p) in s.page_order.iter().enumerate() {
-                    if y > SET_H as f32 - 36.0 {
-                        break;
-                    }
                     let vis = match p {
                         PageId::Today => s.today_page && !s.page_hidden.contains(&p),
                         PageId::Widgets => s.widgets_page && !s.page_hidden.contains(&p),
@@ -460,7 +488,7 @@ impl SettingsWindow {
                         bw,
                         34.0,
                         8.0,
-                        if vis { Color::rgba(46, 216, 198, 0.14) } else { Color::rgba(255, 255, 255, 0.04) },
+                        if vis { Color::rgba(10, 132, 255, 0.16) } else { Color::rgba(255, 255, 255, 0.04) },
                     );
                     surf.draw_text(
                         gfx,
@@ -472,10 +500,9 @@ impl SettingsWindow {
                         12.0,
                         FontWeight::SemiBold,
                         TextAlign::Left,
-                        if vis { Color::rgb(240, 250, 248) } else { Color::rgba(255, 255, 255, 0.4) },
+                        if vis { Color::rgb(255, 255, 255) } else { Color::rgba(255, 255, 255, 0.4) },
                         false,
                     );
-                    // Up / Toggle buttons
                     surf.draw_text(gfx, "↑", bx + bw - 54.0, by, 22.0, 34.0, 12.0, FontWeight::Bold, TextAlign::Center, Color::rgba(255, 255, 255, 0.65), false);
                     hits.push(HitItem { x: bx + bw - 54.0, y: by, w: 22.0, h: 34.0, id: "page_up", arg: idx });
                     surf.draw_text(
@@ -488,14 +515,14 @@ impl SettingsWindow {
                         10.5,
                         FontWeight::Bold,
                         TextAlign::Center,
-                        if vis { Color::rgb(46, 216, 198) } else { Color::rgba(255, 255, 255, 0.35) },
+                        if vis { Color::rgb(48, 199, 89) } else { Color::rgba(255, 255, 255, 0.35) },
                         false,
                     );
                     hits.push(HitItem { x: bx + bw - 32.0, y: by, w: 30.0, h: 34.0, id: "page_toggle", arg: idx });
                 }
             }
-            SettingsTab::MusicWidgets => {
-                draw_toggle(&mut hits, &mut y, "Synced lyrics (LRCLIB)", "Automatically fetch and sync lyrics for playing music", s.lyrics, "lyrics", 0);
+            SettingsTab::MusicToday => {
+                draw_toggle(&mut hits, &mut y, "Synced lyrics (LRCLIB)", "Automatically fetch and highlight live lyrics", s.lyrics, "lyrics", 0);
                 draw_pills(
                     &mut hits,
                     &mut y,
@@ -504,21 +531,26 @@ impl SettingsWindow {
                     s.lyrics_earlier as usize,
                     "lyrics_earlier",
                 );
-                draw_toggle(&mut hits, &mut y, "Show notifications in notch", "Show live toast pill when notifications arrive", s.notifications, "notifs", 0);
-                draw_toggle(&mut hits, &mut y, "Notification preview", "Show message text (off keeps messages private)", s.notification_preview, "notif_prev", 0);
-                draw_toggle(&mut hits, &mut y, "Widgets page", "Show Widgets page in the notch", s.widgets_page, "widgets_page", 0);
-
-                // Left / Right widget cyclers
+                draw_toggle(&mut hits, &mut y, "Today page", "Show Today schedule & notification summary", s.today_page, "today_page", 0);
+                draw_toggle(&mut hits, &mut y, "Notification pills", "Show live notch toast when notifications arrive", s.notifications, "notifs", 0);
+                draw_toggle(&mut hits, &mut y, "Notification preview", "Show message body inside notification pills", s.notification_preview, "notif_prev", 0);
+            }
+            SettingsTab::Widgets => {
+                draw_toggle(&mut hits, &mut y, "Widgets page", "Show two live widget cards in the notch", s.widgets_page, "widgets_page", 0);
                 let left_name = WIDGET_CATALOG.iter().find(|(id, _)| *id == s.widget_left).map(|(_, n)| *n).unwrap_or("Weather");
                 let right_name = WIDGET_CATALOG.iter().find(|(id, _)| *id == s.widget_right).map(|(_, n)| *n).unwrap_or("Battery");
-                surf.fill_round_rect(cx, y, cw, 44.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                surf.draw_text(gfx, &format!("Left widget: {} (click to cycle)", left_name), cx + 12.0, y, cw - 24.0, 44.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(240, 244, 252), false);
-                hits.push(HitItem { x: cx, y, w: cw, h: 44.0, id: "widget_left", arg: 0 });
-                y += 50.0;
-
-                surf.fill_round_rect(cx, y, cw, 44.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                surf.draw_text(gfx, &format!("Right widget: {} (click to cycle)", right_name), cx + 12.0, y, cw - 24.0, 44.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(240, 244, 252), false);
-                hits.push(HitItem { x: cx, y, w: cw, h: 44.0, id: "widget_right", arg: 0 });
+                for (lbl, id) in [
+                    (format!("Left widget: {} (click to cycle)", left_name), "widget_left"),
+                    (format!("Right widget: {} (click to cycle)", right_name), "widget_right"),
+                    (format!("World Clock 1: {} (click to cycle)", s.widget_city1), "city1"),
+                    (format!("World Clock 2: {} (click to cycle)", s.widget_city2), "city2"),
+                    (format!("Countdown target: {} (click to cycle)", s.widget_event), "cd_event"),
+                ] {
+                    surf.fill_round_rect(cx, y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+                    surf.draw_text(gfx, &lbl, cx + 12.0, y, cw - 24.0, 46.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+                    hits.push(HitItem { x: cx, y, w: cw, h: 46.0, id, arg: 0 });
+                    y += 52.0;
+                }
             }
             SettingsTab::AiShortcuts => {
                 draw_pills(
@@ -529,125 +561,97 @@ impl SettingsWindow {
                     if s.ai_provider == AiProvider::OpenAiCompat { 1 } else { 0 },
                     "ai_prov",
                 );
-                // Paste API key card
-                surf.fill_round_rect(cx, y, cw, 54.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+                surf.fill_round_rect(cx, y, cw, 56.0, 10.0, Color::rgba(255, 255, 255, 0.04));
                 let key_lbl = if has_ai_key { "API key: Saved (DPAPI encrypted)" } else { "API key: Not connected — copy key & click Paste" };
-                surf.draw_text(gfx, key_lbl, cx + 12.0, y + 6.0, cw - 110.0, 22.0, 12.5, FontWeight::SemiBold, TextAlign::Left, if has_ai_key { Color::rgb(74, 222, 128) } else { Color::rgb(250, 204, 21) }, false);
+                surf.draw_text(gfx, key_lbl, cx + 12.0, y + 6.0, cw - 110.0, 22.0, 12.5, FontWeight::SemiBold, TextAlign::Left, if has_ai_key { Color::rgb(48, 199, 89) } else { Color::rgb(255, 214, 10) }, false);
                 let sub = if !self.key_status.is_empty() { &self.key_status } else { "Free Gemini key: aistudio.google.com" };
-                surf.draw_text(gfx, sub, cx + 12.0, y + 28.0, cw - 110.0, 18.0, 11.0, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
-                surf.fill_round_rect(cx + cw - 92.0, y + 12.0, 80.0, 30.0, 15.0, Color::rgb(46, 216, 198));
-                surf.draw_text(gfx, "Paste Key", cx + cw - 92.0, y + 12.0, 80.0, 30.0, 12.0, FontWeight::Bold, TextAlign::Center, Color::rgb(10, 14, 20), false);
-                hits.push(HitItem { x: cx + cw - 92.0, y: y + 12.0, w: 80.0, h: 30.0, id: "paste_key", arg: 0 });
-                y += 62.0;
+                surf.draw_text(gfx, sub, cx + 12.0, y + 29.0, cw - 110.0, 18.0, 10.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
+                surf.fill_round_rect(cx + cw - 92.0, y + 13.0, 80.0, 30.0, 15.0, Color::rgb(10, 132, 255));
+                surf.draw_text(gfx, "Paste Key", cx + cw - 92.0, y + 13.0, 80.0, 30.0, 11.5, FontWeight::Bold, TextAlign::Center, Color::rgb(255, 255, 255), false);
+                hits.push(HitItem { x: cx + cw - 92.0, y: y + 13.0, w: 80.0, h: 30.0, id: "paste_key", arg: 0 });
+                y += 64.0;
 
-                // 4 Hotkey buttons
-                let hks = [
+                for (lbl, val, idx) in [
                     ("Ask AI shortcut", &s.hk_ask, 0usize),
                     ("Selected text AI", &s.hk_sel, 1),
                     ("Smart OCR shortcut", &s.hk_ocr, 2),
                     ("Quick note shortcut", &s.hk_note, 3),
-                ];
-                for (lbl, val, idx) in hks {
-                    surf.fill_round_rect(cx, y, cw, 42.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                    surf.draw_text(gfx, lbl, cx + 12.0, y, 200.0, 42.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(240, 244, 252), false);
-                    let cap_txt = if self.capturing_hk == Some(idx) { "Press new shortcut..." } else { val.as_str() };
-                    surf.fill_round_rect(cx + cw - 170.0, y + 7.0, 158.0, 28.0, 8.0, if self.capturing_hk == Some(idx) { Color::rgba(46, 216, 198, 0.25) } else { Color::rgba(255, 255, 255, 0.10) });
-                    surf.draw_text(gfx, cap_txt, cx + cw - 170.0, y + 7.0, 158.0, 28.0, 11.5, FontWeight::Medium, TextAlign::Center, Color::rgb(240, 245, 255), false);
-                    hits.push(HitItem { x: cx + cw - 170.0, y: y + 7.0, w: 158.0, h: 28.0, id: "hk", arg: idx });
-                    y += 48.0;
+                ] {
+                    surf.fill_round_rect(cx, y, cw, 44.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+                    surf.draw_text(gfx, lbl, cx + 12.0, y, 200.0, 44.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+                    let cap_txt = if self.capturing_hk == Some(idx) { "Press shortcut..." } else { val.as_str() };
+                    surf.fill_round_rect(cx + cw - 166.0, y + 8.0, 154.0, 28.0, 8.0, if self.capturing_hk == Some(idx) { Color::rgba(10, 132, 255, 0.35) } else { Color::rgba(255, 255, 255, 0.10) });
+                    surf.draw_text(gfx, cap_txt, cx + cw - 166.0, y + 8.0, 154.0, 28.0, 11.5, FontWeight::Medium, TextAlign::Center, Color::rgb(255, 255, 255), false);
+                    hits.push(HitItem { x: cx + cw - 166.0, y: y + 8.0, w: 154.0, h: 28.0, id: "hk", arg: idx });
+                    y += 50.0;
                 }
                 if let Some(err) = self.hk_errors.first() {
-                    surf.draw_text(gfx, err, cx, y, cw, 20.0, 11.0, FontWeight::Regular, TextAlign::Left, Color::rgb(248, 113, 113), false);
+                    surf.draw_text(gfx, err, cx, y, cw, 20.0, 11.0, FontWeight::Regular, TextAlign::Left, Color::rgb(255, 69, 59), false);
                 }
             }
             SettingsTab::TodoNotes => {
-                draw_toggle(&mut hits, &mut y, "Task reminders", "Notify in notch when a timed task starts", s.todo_start, "todo_start", 0);
+                draw_toggle(&mut hits, &mut y, "Task reminders", "Alert in the notch when a scheduled task starts", s.todo_start, "todo_start", 0);
                 draw_pills(&mut hits, &mut y, "Snooze duration", &[("5m", 5), ("10m", 10), ("15m", 15)], s.snooze as usize, "snooze");
-                draw_toggle(&mut hits, &mut y, "Week starts on Monday", "Calendar & weekly bars start on Monday", s.week_monday, "week_mon", 0);
-                // Google Calendar iCal paste
-                surf.fill_round_rect(cx, y, cw, 54.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                let cal_lbl = if cal_connected { "Google Calendar: Connected (.ics)" } else { "Google Calendar: Copy secret iCal link & Paste" };
-                surf.draw_text(gfx, cal_lbl, cx + 12.0, y + 6.0, cw - 115.0, 22.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(240, 244, 252), false);
-                let sub = if !self.cal_status.is_empty() { &self.cal_status } else { "Synced locally into To-do page" };
-                surf.draw_text(gfx, sub, cx + 12.0, y + 28.0, cw - 115.0, 18.0, 11.0, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
-                surf.fill_round_rect(cx + cw - 96.0, y + 12.0, 84.0, 30.0, 15.0, Color::rgb(46, 216, 198));
-                surf.draw_text(gfx, "Paste iCal", cx + cw - 96.0, y + 12.0, 84.0, 30.0, 12.0, FontWeight::Bold, TextAlign::Center, Color::rgb(10, 14, 20), false);
-                hits.push(HitItem { x: cx + cw - 96.0, y: y + 12.0, w: 84.0, h: 30.0, id: "paste_ical", arg: 0 });
-                y += 62.0;
+                draw_toggle(&mut hits, &mut y, "Week starts on Monday", "Calendar grid starts on Monday", s.week_monday, "week_mon", 0);
+                surf.fill_round_rect(cx, y, cw, 56.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+                let cal_lbl = if cal_connected { "Google Calendar: Connected (Free!)" } else { "Google Calendar: Copy iCal URL & click Paste" };
+                surf.draw_text(gfx, cal_lbl, cx + 12.0, y + 6.0, cw - 115.0, 22.0, 12.5, FontWeight::SemiBold, TextAlign::Left, if cal_connected { Color::rgb(48, 199, 89) } else { Color::rgb(255, 255, 255) }, false);
+                let sub = if !self.cal_status.is_empty() { &self.cal_status } else { "Events appear inside To-do & expanded Month Calendar" };
+                surf.draw_text(gfx, sub, cx + 12.0, y + 29.0, cw - 115.0, 18.0, 10.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
+                surf.fill_round_rect(cx + cw - 96.0, y + 13.0, 84.0, 30.0, 15.0, Color::rgb(48, 199, 89));
+                surf.draw_text(gfx, "Paste iCal", cx + cw - 96.0, y + 13.0, 84.0, 30.0, 11.5, FontWeight::Bold, TextAlign::Center, Color::rgb(8, 28, 12), false);
+                hits.push(HitItem { x: cx + cw - 96.0, y: y + 13.0, w: 84.0, h: 30.0, id: "paste_ical", arg: 0 });
+                y += 64.0;
 
-                draw_toggle(&mut hits, &mut y, "Drop text to Notes", "Dropping text on Notes page saves it as a note", s.notes_drop, "notes_drop", 0);
-                draw_toggle(&mut hits, &mut y, "Save Smart OCR as note", "Automatically save OCR captures as notes", s.notes_ocr, "notes_ocr", 0);
-                draw_toggle(&mut hits, &mut y, "Start new notes as checklist", "Begin new notes with [ ] items", s.notes_checklist, "notes_chk", 0);
+                draw_toggle(&mut hits, &mut y, "Drop text to Notes", "Dropping selected text on Notes creates a note", s.notes_drop, "notes_drop", 0);
+                draw_toggle(&mut hits, &mut y, "Save Smart OCR as note", "Automatically save OCR grabs into Notes", s.notes_ocr, "notes_ocr", 0);
+                draw_toggle(&mut hits, &mut y, "Start new notes as checklist", "Begin new notes with [ ] checkboxes", s.notes_checklist, "notes_chk", 0);
             }
             SettingsTab::PomoWater => {
                 draw_pills(&mut hits, &mut y, "Focus duration", &[("15m", 15), ("25m", 25), ("45m", 45), ("60m", 60)], s.focus_min as usize, "focus");
                 draw_pills(&mut hits, &mut y, "Short break", &[("3m", 3), ("5m", 5), ("10m", 10)], s.short_break_min as usize, "short_brk");
                 draw_pills(&mut hits, &mut y, "Long break", &[("10m", 10), ("15m", 15), ("20m", 20), ("30m", 30)], s.long_break_min as usize, "long_brk");
-                draw_toggle(&mut hits, &mut y, "Reminder sounds", "Play gentle chime for Pomodoro, To-do & Water", s.sound, "sound", 0);
-                draw_pills(&mut hits, &mut y, "Daily water goal", &[("1.5 L", 1500), ("2.0 L", 2000), ("2.5 L", 2500), ("3.0 L", 3000)], 2000, "water_goal");
+                draw_toggle(&mut hits, &mut y, "Reminder chimes", "Play gentle sound for Pomodoro, Water & To-do", s.sound, "sound", 0);
+                draw_pills(&mut hits, &mut y, "Daily water goal", &[("1.5L", 1500), ("2.0L", 2000), ("2.5L", 2500), ("3.0L", 3000)], water_goal_ml as usize, "water_goal");
             }
             SettingsTab::PrayerShelf => {
                 draw_toggle(&mut hits, &mut y, "Show Prayer page", "Offline astronomical prayer schedule in notch", s.prayer, "prayer", 0);
-                draw_toggle(&mut hits, &mut y, "Pause media at prayer time", "Automatically pause music when prayer time arrives", s.prayer_pause_media, "prayer_pause", 0);
-                // City & method cyclers
-                surf.fill_round_rect(cx, y, cw, 42.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                surf.draw_text(gfx, &format!("City: {} (click to cycle)", s.prayer_city), cx + 12.0, y, cw - 24.0, 42.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(240, 244, 252), false);
-                hits.push(HitItem { x: cx, y, w: cw, h: 42.0, id: "prayer_city", arg: 0 });
-                y += 48.0;
-
-                let mname = PRAYER_METHODS.get(s.prayer_method).map(|m| m.name).unwrap_or("Kemenag RI");
-                surf.fill_round_rect(cx, y, cw, 42.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                surf.draw_text(gfx, &format!("Method: {} (click to cycle)", mname), cx + 12.0, y, cw - 24.0, 42.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(240, 244, 252), false);
-                hits.push(HitItem { x: cx, y, w: cw, h: 42.0, id: "prayer_method", arg: 0 });
+                draw_toggle(&mut hits, &mut y, "Pause media at prayer time", "Pause music automatically at prayer time", s.prayer_pause_media, "prayer_pause", 0);
+                surf.fill_round_rect(cx, y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+                surf.draw_text(gfx, &format!("City: {} (click to cycle)", s.prayer_city), cx + 12.0, y, cw - 24.0, 46.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+                hits.push(HitItem { x: cx, y, w: cw, h: 46.0, id: "prayer_city", arg: 0 });
                 y += 52.0;
 
-                draw_toggle(&mut hits, &mut y, "Start with empty Shelf", "Clear shelf files when DexNotch starts", s.shelf_clear, "shelf_clear", 0);
-                draw_toggle(&mut hits, &mut y, "Remember clipboard after restart", "Persist clipboard history locally on this PC", s.clipboard_keep, "clip_keep", 0);
+                let mname = PRAYER_METHODS.get(s.prayer_method).map(|m| m.name).unwrap_or("Kemenag RI");
+                surf.fill_round_rect(cx, y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+                surf.draw_text(gfx, &format!("Method: {} (click to cycle)", mname), cx + 12.0, y, cw - 24.0, 46.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+                hits.push(HitItem { x: cx, y, w: cw, h: 46.0, id: "prayer_method", arg: 0 });
+                y += 54.0;
+
+                draw_toggle(&mut hits, &mut y, "Clear Shelf on launch", "Start every session with an empty file shelf", s.shelf_clear, "shelf_clear", 0);
+                draw_toggle(&mut hits, &mut y, "Keep Clipboard history", "Save clipboard entries locally between restarts", s.clipboard_keep, "clip_keep", 0);
                 draw_pills(&mut hits, &mut y, "Clipboard history limit", &[("15", 15), ("30", 30), ("50", 50), ("100", 100)], s.clipboard_max as usize, "clip_max");
             }
             SettingsTab::HudAbout => {
-                draw_toggle(&mut hits, &mut y, "Volume & Caps Lock HUD", "Show sleek notch indicator on volume/Caps changes", s.hud_volume, "hud_vol", 0);
-                draw_toggle(&mut hits, &mut y, "Input language HUD", "Show language pill when keyboard layout switches", s.hud_language, "hud_lang", 0);
-                draw_toggle(&mut hits, &mut y, "Battery & Wi-Fi popups", "Charger, low battery, and Wi-Fi status pills", s.popup_battery, "pop_bat", 0);
-                draw_toggle(&mut hits, &mut y, "Bluetooth headset popup", "Show popup when Bluetooth audio devices connect", s.popup_bluetooth, "pop_bt", 0);
+                draw_toggle(&mut hits, &mut y, "Volume & Caps Lock HUD", "Show notch pill on volume & Caps Lock changes", s.hud_volume, "hud_vol", 0);
+                draw_toggle(&mut hits, &mut y, "Input language HUD", "Show keyboard layout changes in the notch", s.hud_language, "hud_lang", 0);
+                draw_toggle(&mut hits, &mut y, "Battery & Wi-Fi popups", "Charger, low battery, and network pills", s.popup_battery, "pop_bat", 0);
+                draw_toggle(&mut hits, &mut y, "Bluetooth audio popup", "Show popup when headphones or earbuds connect", s.popup_bluetooth, "pop_bt", 0);
 
-                // About card
-                surf.fill_round_rect(cx, y + 6.0, cw, 112.0, 12.0, Color::rgba(46, 216, 198, 0.08));
-                surf.draw_text(
-                    gfx,
-                    &format!("DexNotch v{} — Open Source Living Notch", APP_VERSION),
-                    cx + 14.0,
-                    y + 14.0,
-                    cw - 28.0,
-                    22.0,
-                    14.0,
-                    FontWeight::Bold,
-                    TextAlign::Left,
-                    Color::rgb(110, 235, 220),
-                    false,
-                );
-                surf.draw_text(
-                    gfx,
-                    "Built in pure Rust + Direct2D/DirectComposition for Windows.\nLyrics: LRCLIB • Weather: MET Norway • Currency: Frankfurter",
-                    cx + 14.0,
-                    y + 40.0,
-                    cw - 28.0,
-                    38.0,
-                    11.5,
-                    FontWeight::Regular,
-                    TextAlign::Left,
-                    Color::rgba(235, 242, 250, 0.8),
-                    true,
-                );
-                // Buttons: Tour, Data Folder, GitHub
+                surf.fill_round_rect(cx, y + 6.0, cw, 118.0, 12.0, Color::rgba(10, 132, 255, 0.10));
+                surf.draw_text(gfx, &format!("DexNotch v{} — Open Source Living Notch", APP_VERSION), cx + 14.0, y + 14.0, cw - 28.0, 22.0, 14.0, FontWeight::Bold, TextAlign::Left, Color::rgb(140, 217, 255), false);
+                surf.draw_text(gfx, "Built in pure Rust + Direct2D/DirectComposition for Windows.\nEvery feature unlocked 100% free (MIT License) by DexLab.", cx + 14.0, y + 40.0, cw - 28.0, 38.0, 11.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.8), true);
                 for (bx_off, lbl, id) in [(14.0, "Feature Tour", "tour"), (130.0, "Data Folder", "data_dir"), (246.0, "GitHub Repo", "github")] {
-                    surf.fill_round_rect(cx + bx_off, y + 82.0, 106.0, 26.0, 13.0, Color::rgba(255, 255, 255, 0.12));
-                    surf.draw_text(gfx, lbl, cx + bx_off, y + 82.0, 106.0, 26.0, 11.5, FontWeight::SemiBold, TextAlign::Center, Color::rgb(245, 248, 255), false);
-                    hits.push(HitItem { x: cx + bx_off, y: y + 82.0, w: 106.0, h: 26.0, id, arg: 0 });
+                    surf.fill_round_rect(cx + bx_off, y + 86.0, 106.0, 26.0, 13.0, Color::rgba(255, 255, 255, 0.12));
+                    surf.draw_text(gfx, lbl, cx + bx_off, y + 86.0, 106.0, 26.0, 11.5, FontWeight::SemiBold, TextAlign::Center, Color::rgb(255, 255, 255), false);
+                    hits.push(HitItem { x: cx + bx_off, y: y + 86.0, w: 106.0, h: 26.0, id, arg: 0 });
                 }
             }
         }
 
+        if clip_pushed {
+            surf.pop_clip();
+        }
         self.hits = hits;
         let _ = surf.end_draw();
     }
@@ -673,6 +677,7 @@ impl SettingsWindow {
             "tab" => {
                 if let Some((t, _)) = SettingsTab::all().get(h.arg) {
                     self.tab = *t;
+                    self.scroll_y = 0.0;
                     self.capturing_hk = None;
                 }
             }
@@ -689,8 +694,28 @@ impl SettingsWindow {
                 s.notch_style = if h.arg == 1 { NotchStyle::Floating } else { NotchStyle::Classic };
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: true };
             }
+            "theme" => {
+                s.theme = match h.arg {
+                    1 => NotchTheme::Glass,
+                    2 => NotchTheme::Graphite,
+                    3 => NotchTheme::Grey,
+                    4 => NotchTheme::Midnight,
+                    _ => NotchTheme::DarkBlack,
+                };
+                s.glass = s.theme == NotchTheme::Glass;
+                action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
+            }
             "glass" => {
                 s.glass = !s.glass;
+                if s.glass && s.theme == NotchTheme::DarkBlack {
+                    s.theme = NotchTheme::Glass;
+                } else if !s.glass && s.theme == NotchTheme::Glass {
+                    s.theme = NotchTheme::DarkBlack;
+                }
+                action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
+            }
+            "glass_tint" => {
+                s.glass_tint = h.arg as i32;
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
             }
             "minimal" => {
@@ -716,6 +741,10 @@ impl SettingsWindow {
             "clock_ring" => {
                 s.show_clock = !s.show_clock;
                 s.status_ring = s.show_clock;
+                action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
+            }
+            "page_icons" => {
+                s.page_icons = !s.page_icons;
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
             }
             "fast_anim" => {
@@ -762,6 +791,10 @@ impl SettingsWindow {
                 s.lyrics_earlier = h.arg as i32;
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
             }
+            "today_page" => {
+                s.today_page = !s.today_page;
+                action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
+            }
             "notifs" => {
                 s.notifications = !s.notifications;
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
@@ -784,16 +817,28 @@ impl SettingsWindow {
                 s.widget_right = WIDGET_CATALOG[(idx + 1) % WIDGET_CATALOG.len()].0.to_string();
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
             }
+            "city1" => {
+                let idx = CITIES.iter().position(|c| c.name == s.widget_city1).unwrap_or(0);
+                s.widget_city1 = CITIES[(idx + 1) % CITIES.len()].name.to_string();
+                action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
+            }
+            "city2" => {
+                let idx = CITIES.iter().position(|c| c.name == s.widget_city2).unwrap_or(0);
+                s.widget_city2 = CITIES[(idx + 1) % CITIES.len()].name.to_string();
+                action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
+            }
+            "cd_event" => {
+                const EVENTS: &[&str] = &["New Year", "Christmas", "Independence Day", "Ramadan", "Eid al-Fitr", "Eid al-Adha"];
+                let idx = EVENTS.iter().position(|&e| e == s.widget_event).unwrap_or(0);
+                s.widget_event = EVENTS[(idx + 1) % EVENTS.len()].to_string();
+                action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
+            }
             "ai_prov" => {
                 s.ai_provider = if h.arg == 1 { AiProvider::OpenAiCompat } else { AiProvider::Gemini };
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
             }
-            "paste_key" => {
-                return SettingsAction::PasteAiKey;
-            }
-            "hk" => {
-                self.capturing_hk = Some(h.arg);
-            }
+            "paste_key" => return SettingsAction::PasteAiKey,
+            "hk" => self.capturing_hk = Some(h.arg),
             "todo_start" => {
                 s.todo_start = !s.todo_start;
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
@@ -806,9 +851,7 @@ impl SettingsWindow {
                 s.week_monday = !s.week_monday;
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
             }
-            "paste_ical" => {
-                return SettingsAction::PasteCalendarLink;
-            }
+            "paste_ical" => return SettingsAction::PasteCalendarLink,
             "notes_drop" => {
                 s.notes_drop = !s.notes_drop;
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
@@ -837,6 +880,7 @@ impl SettingsWindow {
                 s.sound = !s.sound;
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
             }
+            "water_goal" => return SettingsAction::UpdateWaterGoal(h.arg as i32),
             "prayer" => {
                 s.prayer = !s.prayer;
                 if s.prayer { s.page_hidden.retain(|x| *x != PageId::Prayer); }
@@ -870,6 +914,7 @@ impl SettingsWindow {
             }
             "hud_vol" => {
                 s.hud_volume = !s.hud_volume;
+                s.hud_brightness = s.hud_volume;
                 s.hud_caps = s.hud_volume;
                 action = SettingsAction::Changed { re_register_hotkeys: false, resize_notch: false };
             }
@@ -891,9 +936,7 @@ impl SettingsWindow {
             "github" => open_target(APP_URL),
             _ => {}
         }
-        if !matches!(action, SettingsAction::None) {
-            s.save();
-        }
+        s.save();
         action
     }
 
@@ -918,20 +961,18 @@ unsafe extern "system" fn settings_wnd_proc(
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
             let hit_any = sw.hits.iter().any(|h| rect_contains(h.x, h.y, h.w, h.h, x, y));
             if hit_any {
-                // Store click coordinates as pending event? We process via custom message or directly in main loop!
-                // Actually let's store a simple click queue via pending_actions? We need &mut Settings in main loop,
-                // so let's post a custom WM_APP + 50 with lparam to handle on main loop, OR store last_click!
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
-                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                    hwnd,
-                    windows::Win32::UI::WindowsAndMessaging::WM_APP + 51,
-                    wparam,
-                    lparam,
-                );
+                let _ = PostMessageW(sw.main_hwnd, WM_APP + 51, wparam, lparam);
             } else {
                 let _ = ReleaseCapture();
                 let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
             }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL if !ptr.is_null() => {
+            let sw = &mut *ptr;
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
+            sw.scroll_y = (sw.scroll_y - (delta as f32 / 120.0) * 32.0).clamp(0.0, 200.0);
+            let _ = PostMessageW(sw.main_hwnd, WM_APP + 53, WPARAM(1), LPARAM(0));
             LRESULT(0)
         }
         WM_KEYDOWN if !ptr.is_null() => {
@@ -940,6 +981,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 let vk = wparam.0 as u32;
                 if vk == VK_ESCAPE.0 as u32 {
                     sw.capturing_hk = None;
+                    let _ = PostMessageW(sw.main_hwnd, WM_APP + 53, WPARAM(1), LPARAM(0));
                 } else {
                     let mut mods = 0u32;
                     if (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 {
@@ -952,9 +994,9 @@ unsafe extern "system" fn settings_wnd_proc(
                         mods |= windows::Win32::UI::Input::KeyboardAndMouse::MOD_SHIFT.0;
                     }
                     if let Some(fmt) = format_hotkey(mods, vk) {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                            hwnd,
-                            windows::Win32::UI::WindowsAndMessaging::WM_APP + 52,
+                        let _ = PostMessageW(
+                            sw.main_hwnd,
+                            WM_APP + 52,
                             WPARAM(hk_idx),
                             LPARAM(Box::into_raw(Box::new(fmt)) as isize),
                         );

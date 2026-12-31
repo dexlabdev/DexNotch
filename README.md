@@ -2,12 +2,21 @@
 
 An open-source, ultra-lightweight **living Dynamic Island notch for Windows** built in pure Rust + Direct2D / DirectComposition (~2 MB binary, zero Electron/WebView bloat).
 
-Inspired by Nusalabs Nusa Notch, **DexNotch** brings every daily notch capability together into one fast, modular, 100% free & open-source Windows companion — designed to be extended with even more notch modules over time.
+Inspired by Nusalabs Nusa Notch, **DexNotch** brings 1:1 living notch physics, pages, lyrics, widgets, and productivity tools into one fast, modular, **100% free & open-source** Windows companion under DexLab (`dexlabdev`) — with every feature (including Calendar sync, Ask AI, Translate, 9 Widgets, Floating style, and Translucent Glass) completely unlocked.
+
+## Themes & Appearance
+
+- **Dark Black (`#000000`, Default)**: Pure AMOLED-black concave-ear notch (`150x30` idle pill, `420x172` expanded canvas, subtle `0.85px` diagonal rim light).
+- **Translucent Glass**: Windows `HostBackdrop` frosted acrylic blur behind the notch with configurable opacity (`35%`, `65%`, `85%`) and translucent glass cards.
+- **Graphite**: Smooth brushed slate charcoal (`#1C1E24`).
+- **Grey**: Neutral cool dark grey (`#2E3138`).
+- **Midnight**: Deep indigo-slate (`#0A101E`).
+- **Classic & Floating Styles**: Smoothly morphs between top-anchored concave notch ears and detached floating capsule (`100%`–`150%` scaling).
 
 ## Features
 
-- **Living Notch & Frosted Glass**: Classic top-edge or floating pill, smooth spring animations, adaptive status ring, optional animated notch mascot, clock, multi-display support, 100%–150% scaling, and auto-hide in fullscreen apps/games.
-- **Music & Synced Lyrics**: Automatic Windows GSMTC media controls (Spotify, YouTube, browsers, etc.), album art, scrubber bar, live synced lyrics from [LRCLIB](https://lrclib.net), timing offset, and a pop-out **Floating Lyric Card**.
+- **Living Notch Physics & Mascot**: 8-substep underdamped spring physics (`110–420` stiffness), adaptive idle status rings (Pomodoro, Water, Todo), 5-bar equalizer, animated cyan-halo mascot eyes, multi-display support, and fullscreen auto-hide.
+- **Music & Synced Lyrics**: Automatic Windows GSMTC media controls (Spotify, YouTube, browsers, etc.), album art, scrubber bar, live synced lyrics from [LRCLIB](https://lrclib.net), split lyrics view (`520x172`), timing offset, and pop-out **Floating Lyric Card** (`380x236`).
 - **Today & Notifications**: Live Windows toast notification pill (with optional privacy mode) and Today feed.
 - **To-do & Google Calendar**: Daily, timed, and recurring tasks with snoozeable notch reminders, plus private Google Calendar `.ics` iCal sync with `RRULE` recurrence support.
 - **Notes & Rich Note Editor**: Color-coded pinned notes (`notes.json`), checklist toggling, drag-text-to-note, pop-out editor with inline quick math/currency, and AI writing tools.

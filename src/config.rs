@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::gfx::Color;
+
 pub const APP_NAME: &str = "DexNotch";
 pub const APP_VERSION: &str = "0.1.0";
 pub const APP_URL: &str = "https://github.com/dexlabdev/DexNotch";
@@ -70,13 +72,13 @@ impl PageId {
     pub fn all_default() -> Vec<PageId> {
         vec![
             PageId::Player,
-            PageId::Today,
-            PageId::Todo,
-            PageId::Notes,
             PageId::Pomodoro,
             PageId::Water,
             PageId::Shelf,
+            PageId::Todo,
+            PageId::Notes,
             PageId::Widgets,
+            PageId::Today,
             PageId::Ask,
             PageId::Prayer,
         ]
@@ -87,6 +89,94 @@ impl PageId {
 pub enum NotchStyle {
     Classic,
     Floating,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotchTheme {
+    DarkBlack,
+    Glass,
+    Graphite,
+    Grey,
+    Midnight,
+}
+
+impl NotchTheme {
+    pub fn all() -> &'static [NotchTheme] {
+        &[
+            NotchTheme::DarkBlack,
+            NotchTheme::Glass,
+            NotchTheme::Graphite,
+            NotchTheme::Grey,
+            NotchTheme::Midnight,
+        ]
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            NotchTheme::DarkBlack => "dark_black",
+            NotchTheme::Glass => "glass",
+            NotchTheme::Graphite => "graphite",
+            NotchTheme::Grey => "grey",
+            NotchTheme::Midnight => "midnight",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            NotchTheme::DarkBlack => "Black",
+            NotchTheme::Glass => "Glass",
+            NotchTheme::Graphite => "Graphite",
+            NotchTheme::Grey => "Grey",
+            NotchTheme::Midnight => "Midnight",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "glass" => NotchTheme::Glass,
+            "graphite" => NotchTheme::Graphite,
+            "grey" | "gray" => NotchTheme::Grey,
+            "midnight" => NotchTheme::Midnight,
+            _ => NotchTheme::DarkBlack,
+        }
+    }
+
+    pub fn body_color(&self, glass_on: bool, glass_tint: i32, expanded: bool) -> Color {
+        let base = match self {
+            NotchTheme::DarkBlack => Color::rgb(0, 0, 0),
+            NotchTheme::Glass => Color::rgb(12, 15, 22),
+            NotchTheme::Graphite => Color::rgb(28, 30, 36),
+            NotchTheme::Grey => Color::rgb(46, 49, 56),
+            NotchTheme::Midnight => Color::rgb(10, 16, 30),
+        };
+        if expanded && (glass_on || *self == NotchTheme::Glass) {
+            let alpha = (0.45 + (glass_tint as f32 / 100.0) * 0.42).clamp(0.42, 0.88);
+            base.with_alpha(alpha)
+        } else {
+            base
+        }
+    }
+
+    pub fn card_color(&self, glass_on: bool) -> Color {
+        match self {
+            NotchTheme::DarkBlack if glass_on => Color::rgba(255, 255, 255, 0.08),
+            NotchTheme::DarkBlack => Color::rgb(19, 19, 21),
+            NotchTheme::Glass => Color::rgba(255, 255, 255, 0.09),
+            NotchTheme::Graphite => Color::rgb(40, 43, 51),
+            NotchTheme::Grey => Color::rgb(62, 66, 75),
+            NotchTheme::Midnight => Color::rgb(20, 29, 50),
+        }
+    }
+
+    pub fn pill_color(&self) -> Color {
+        match self {
+            NotchTheme::DarkBlack => Color::rgb(26, 26, 28),
+            NotchTheme::Glass => Color::rgba(255, 255, 255, 0.14),
+            NotchTheme::Graphite => Color::rgb(48, 52, 62),
+            NotchTheme::Grey => Color::rgb(72, 76, 86),
+            NotchTheme::Midnight => Color::rgb(26, 38, 66),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +191,7 @@ pub struct Settings {
     pub size: i32, // 100, 115, 130, 150
     pub display: usize,
     pub notch_style: NotchStyle,
+    pub theme: NotchTheme,
     pub glass: bool,
     pub glass_tint: i32, // 0..100
     pub minimal: bool,
@@ -203,7 +294,8 @@ impl Default for Settings {
             size: 100,
             display: 0,
             notch_style: NotchStyle::Classic,
-            glass: true,
+            theme: NotchTheme::DarkBlack,
+            glass: false,
             glass_tint: 65,
             minimal: false,
             pet: true,
@@ -334,6 +426,7 @@ impl Settings {
                 "size" => if let Ok(n) = v.parse::<i32>() { s.size = n.clamp(85, 160); },
                 "display" => if let Ok(n) = v.parse::<usize>() { s.display = n; },
                 "notch_style" => s.notch_style = if v == "floating" { NotchStyle::Floating } else { NotchStyle::Classic },
+                "theme" => s.theme = NotchTheme::from_str(v),
                 "glass" => s.glass = b(v),
                 "glass_tint" => if let Ok(n) = v.parse::<i32>() { s.glass_tint = n.clamp(0, 100); },
                 "minimal" => s.minimal = b(v),
@@ -445,6 +538,7 @@ impl Settings {
             "notch_style={}\n",
             if self.notch_style == NotchStyle::Floating { "floating" } else { "classic" }
         ));
+        out.push_str(&format!("theme={}\n", self.theme.as_str()));
         out.push_str(&format!("glass={}\n", bi(self.glass)));
         out.push_str(&format!("glass_tint={}\n", self.glass_tint));
         out.push_str(&format!("minimal={}\n", bi(self.minimal)));

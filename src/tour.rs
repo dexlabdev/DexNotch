@@ -2,20 +2,23 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, RegisterClassExW,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA,
-    HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_LBUTTONDOWN,
-    WM_PAINT, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, PostMessageW,
+    RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW,
+    GWLP_USERDATA, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
+    SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONDOWN, WM_PAINT, WNDCLASSEXW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::config::Settings;
-use crate::gfx::{rect_contains, Color, FontWeight, GfxContext, TextAlign, WindowSurface};
+use crate::gfx::{rect_contains, Color, FontWeight, GfxContext, GradStop, TextAlign, WindowSurface};
 
-const TOUR_W: u32 = 520;
-const TOUR_H: u32 = 340;
+const TOUR_W: u32 = 600;
+const TOUR_H: u32 = 520;
 
+/// Feature tour modal matching Nusa's `600x520` `rx=26` onboarding cards (`tour.txt`).
 pub struct TourWindow {
     pub hwnd: HWND,
+    pub main_hwnd: HWND,
     pub surface: Option<WindowSurface>,
     pub visible: bool,
     pub step: usize,
@@ -23,7 +26,7 @@ pub struct TourWindow {
 }
 
 impl TourWindow {
-    pub fn new(gfx: &GfxContext) -> Option<Box<Self>> {
+    pub fn new(gfx: &GfxContext, main_hwnd: HWND) -> Option<Box<Self>> {
         unsafe {
             let hinst = GetModuleHandleW(None).ok()?;
             let cls = w!("DexNotchTour");
@@ -37,19 +40,15 @@ impl TourWindow {
             };
             RegisterClassExW(&wc);
 
-            let sw = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
-            );
-            let sh = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
-            );
+            let sw = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(SM_CXSCREEN);
+            let sh = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(SM_CYSCREEN);
             let x = (sw - TOUR_W as i32) / 2;
             let y = (sh - TOUR_H as i32) / 2;
 
             let hwnd = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP,
                 cls,
-                w!("DexNotch Tour"),
+                w!("Welcome to DexNotch"),
                 WS_POPUP,
                 x,
                 y,
@@ -69,6 +68,7 @@ impl TourWindow {
 
             let mut b = Box::new(Self {
                 hwnd,
+                main_hwnd,
                 surface,
                 visible: false,
                 step: 0,
@@ -95,84 +95,100 @@ impl TourWindow {
             return;
         }
         let Some(surf) = &self.surface else { return };
-        surf.update_glass_clip(gfx, 0.0, 0.0, TOUR_W as f32, TOUR_H as f32, 24.0, 0.92);
+        let w = TOUR_W as f32;
+        let h = TOUR_H as f32;
+        surf.update_glass_clip(gfx, 0.0, 0.0, w, h, 26.0, 0.94);
         surf.begin_draw();
-        surf.fill_round_rect(
-            0.0,
-            0.0,
-            TOUR_W as f32,
-            TOUR_H as f32,
-            24.0,
-            Color::rgba(14, 17, 24, 0.96),
-        );
-        surf.stroke_round_rect(
-            0.5,
-            0.5,
-            TOUR_W as f32 - 1.0,
-            TOUR_H as f32 - 1.0,
-            24.0,
-            1.2,
-            Color::rgba(46, 216, 198, 0.35),
-        );
+
+        surf.fill_round_rect(0.0, 0.0, w, h, 26.0, Color::rgb(12, 14, 20));
+        if surf.push_round_clip(gfx, 0.0, 0.0, w, h, 26.0) {
+            let top_glow = [
+                GradStop { pos: 0.0, color: Color::rgba(25, 184, 255, 0.22) },
+                GradStop { pos: 0.5, color: Color::rgba(45, 91, 255, 0.12) },
+                GradStop { pos: 1.0, color: Color::rgba(123, 75, 255, 0.0) },
+            ];
+            surf.fill_radial_ellipse(w * 0.5, 40.0, 320.0, 180.0, &top_glow);
+            surf.pop_clip();
+        }
+        surf.stroke_round_rect_rim(0.5, 0.5, w - 1.0, h - 1.0, 26.0, 1.0, 0.9);
 
         let slides = [
             (
                 "Meet DexNotch",
-                "Your open-source living notch for Windows.\nPoint at the notch to open it, scroll to move between pages, and click outside to close.".to_string(),
-                "100% Free & Open Source — Built for daily flow",
+                "Your living notch for Windows — built open source.\nPoint at the notch to open, scroll between pages, and click outside to close.".to_string(),
+                "100% Free & Open Source — Everything Unlocked",
             ),
             (
-                "Music, Lyrics & Floating Card",
-                "Control Spotify, YouTube, or any media player right from the notch.\nSynced lyrics load automatically from LRCLIB — pop them into a floating lyric card anytime.".to_string(),
-                "Scroll or click dots to switch pages",
+                "Music & Floating Lyrics",
+                "Control Spotify, YouTube, or any Windows player right in the notch.\nOpen synced lyrics from LRCLIB or lift them into a floating card anywhere on screen.".to_string(),
+                "Split Player + Synced Lyrics",
             ),
             (
-                "Ask AI, Quick Math & Currency",
-                format!("Press {} and ask anything, or type '12 * 8 =' or '100 usd to idr =' for instant offline answers.\nPress Tab in Ask AI for side-by-side translation.", settings.hk_ask),
-                "Bring your own Gemini or OpenAI-compatible key",
+                "Ask AI, Quick Math & Translate",
+                format!("Press {} and ask anything, or type '12 * 8 =' or '100 usd to idr =' for instant results.\nPress Tab in Ask AI for side-by-side translation.", settings.hk_ask),
+                "Bring your own Gemini or OpenAI key",
             ),
             (
                 "Notes, To-do & Google Calendar",
-                format!("Press {} for Quick Note from anywhere, or check off daily & timed tasks.\nConnect your Google Calendar iCal link to see events and get reminders.", settings.hk_note),
-                "All data stays private on your PC",
+                format!("Press {} for Quick Note from anywhere, track daily checklists, and expand the full monthly Google Calendar inside the notch.", settings.hk_note),
+                "Google Calendar & Checklist Sync",
             ),
             (
-                "File Shelf, Clipboard & Smart OCR",
-                format!("Drop files onto the notch to hold them while switching windows.\nKeep up to 50 clipboard items, or press {} to OCR any screen area offline.", settings.hk_ocr),
-                "Productivity tools without any paywall",
+                "Shelf, Clipboard & Smart OCR",
+                format!("Drop files onto the notch to hold them across windows, keep up to 100 clipboard items, or press {} to copy text from any screen region offline.", settings.hk_ocr),
+                "Offline Windows OCR + File Shelf",
             ),
             (
                 "Widgets, Pomodoro, Water & Prayer",
-                "Track focus sessions, hydration, 9 live widgets (Weather, Moon, World Clock, Battery...), and offline Prayer times.\nCustomize pages & shortcuts anytime in Settings.".to_string(),
-                "You're all set — enjoy DexNotch!",
+                "Pick from 9 glanceable widgets (Weather, Next Prayer, Focus, Water, Moon, Battery...), plus offline Prayer times and gentle chimes.".to_string(),
+                "Ready for daily flow",
             ),
         ];
 
         let (title, body, badge) = &slides[self.step.min(slides.len() - 1)];
 
-        // Badge pill
-        surf.fill_round_rect(28.0, 26.0, 310.0, 26.0, 13.0, Color::rgba(46, 216, 198, 0.14));
+        // Stylized preview stage inside upper half (`y = 66..250`)
+        surf.fill_round_rect(36.0, 74.0, w - 72.0, 178.0, 20.0, Color::rgba(255, 255, 255, 0.035));
+        surf.stroke_round_rect(36.0, 74.0, w - 72.0, 178.0, 20.0, 0.8, Color::rgba(255, 255, 255, 0.08));
+        // Miniature live-style notch preview pill inside stage
+        surf.fill_round_rect(w * 0.5 - 150.0, 102.0, 300.0, 114.0, 24.0, Color::rgb(0, 0, 0));
+        surf.stroke_round_rect_rim(w * 0.5 - 150.0, 102.0, 300.0, 114.0, 24.0, 0.8, 0.7);
+        surf.draw_mascot_eyes(w * 0.5, 146.0, 24.0, 1.15, 1.0, 0.0, 0.0, 1.0);
         surf.draw_text(
             gfx,
             badge,
-            40.0,
-            26.0,
-            286.0,
+            w * 0.5 - 140.0,
+            174.0,
+            280.0,
+            24.0,
+            11.5,
+            FontWeight::SemiBold,
+            TextAlign::Center,
+            Color::rgb(140, 217, 255),
+            false,
+        );
+
+        // Top badge + Skip
+        surf.fill_round_rect(36.0, 28.0, 250.0, 26.0, 13.0, Color::rgba(10, 132, 255, 0.16));
+        surf.draw_text(
+            gfx,
+            &format!("{} · {} of {}", "DexNotch", self.step + 1, slides.len()),
+            48.0,
+            28.0,
+            226.0,
             26.0,
             11.5,
             FontWeight::SemiBold,
             TextAlign::Left,
-            Color::rgb(110, 235, 220),
+            Color::rgb(140, 217, 255),
             false,
         );
-
-        // Skip button
         surf.draw_text(
             gfx,
             "Skip",
-            TOUR_W as f32 - 80.0,
-            26.0,
-            54.0,
+            w - 92.0,
+            28.0,
+            56.0,
             26.0,
             12.5,
             FontWeight::Medium,
@@ -184,95 +200,78 @@ impl TourWindow {
         surf.draw_text(
             gfx,
             title,
-            28.0,
-            72.0,
-            TOUR_W as f32 - 56.0,
             36.0,
-            24.0,
+            280.0,
+            w - 72.0,
+            38.0,
+            26.0,
             FontWeight::Bold,
             TextAlign::Left,
-            Color::rgb(250, 252, 255),
+            Color::rgb(255, 255, 255),
             false,
         );
-
         surf.draw_text(
             gfx,
             body,
-            28.0,
-            122.0,
-            TOUR_W as f32 - 56.0,
-            135.0,
+            36.0,
+            326.0,
+            w - 72.0,
+            116.0,
             14.5,
             FontWeight::Regular,
             TextAlign::Left,
-            Color::rgba(225, 232, 245, 0.88),
+            Color::rgba(255, 255, 255, 0.78),
             true,
         );
 
-        // Dots
+        // Bottom pill dots
         for i in 0..slides.len() {
             let active = i == self.step;
-            surf.fill_circle(
-                36.0 + i as f32 * 16.0,
-                TOUR_H as f32 - 44.0,
-                if active { 4.5 } else { 3.0 },
-                if active {
-                    Color::rgb(46, 216, 198)
-                } else {
-                    Color::rgba(255, 255, 255, 0.25)
-                },
+            let dw = if active { 18.0 } else { 5.0 };
+            let mut dx = 36.0;
+            for j in 0..i {
+                dx += if j == self.step { 18.0 } else { 5.0 } + 6.0;
+            }
+            surf.fill_round_rect(
+                dx,
+                h - 46.0,
+                dw,
+                5.0,
+                2.5,
+                if active { Color::rgb(255, 255, 255) } else { Color::rgba(255, 255, 255, 0.28) },
             );
         }
 
-        // Back / Next / Get started buttons
         if self.step > 0 {
-            surf.fill_round_rect(
-                TOUR_W as f32 - 220.0,
-                TOUR_H as f32 - 64.0,
-                84.0,
-                36.0,
-                18.0,
-                Color::rgba(255, 255, 255, 0.10),
-            );
+            surf.fill_round_rect(w - 236.0, h - 66.0, 90.0, 36.0, 18.0, Color::rgba(255, 255, 255, 0.10));
             surf.draw_text(
                 gfx,
                 "Back",
-                TOUR_W as f32 - 220.0,
-                TOUR_H as f32 - 64.0,
-                84.0,
+                w - 236.0,
+                h - 66.0,
+                90.0,
                 36.0,
                 13.0,
                 FontWeight::SemiBold,
                 TextAlign::Center,
-                Color::rgb(240, 244, 250),
+                Color::rgb(255, 255, 255),
                 false,
             );
         }
 
-        let next_label = if self.step + 1 >= slides.len() {
-            "Get started"
-        } else {
-            "Next"
-        };
-        surf.fill_round_rect(
-            TOUR_W as f32 - 124.0,
-            TOUR_H as f32 - 64.0,
-            98.0,
-            36.0,
-            18.0,
-            Color::rgb(46, 216, 198),
-        );
+        let next_label = if self.step + 1 >= slides.len() { "Get started" } else { "Next" };
+        surf.fill_round_rect(w - 134.0, h - 66.0, 100.0, 36.0, 18.0, Color::rgb(10, 132, 255));
         surf.draw_text(
             gfx,
             next_label,
-            TOUR_W as f32 - 124.0,
-            TOUR_H as f32 - 64.0,
-            98.0,
+            w - 134.0,
+            h - 66.0,
+            100.0,
             36.0,
             13.0,
             FontWeight::Bold,
             TextAlign::Center,
-            Color::rgb(10, 14, 20),
+            Color::rgb(255, 255, 255),
             false,
         );
 
@@ -298,22 +297,23 @@ unsafe extern "system" fn tour_wnd_proc(
             let tw = &mut *ptr;
             let x = (lparam.0 & 0xFFFF) as i16 as f32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-            if rect_contains(TOUR_W as f32 - 90.0, 16.0, 72.0, 36.0, x, y) {
+            let w = TOUR_W as f32;
+            let h = TOUR_H as f32;
+            if rect_contains(w - 102.0, 18.0, 74.0, 36.0, x, y) {
                 tw.visible = false;
                 tw.finished = true;
                 let _ = ShowWindow(hwnd, SW_HIDE);
-            } else if tw.step > 0
-                && rect_contains(TOUR_W as f32 - 220.0, TOUR_H as f32 - 64.0, 84.0, 36.0, x, y)
-            {
+            } else if tw.step > 0 && rect_contains(w - 236.0, h - 66.0, 90.0, 36.0, x, y) {
                 tw.step -= 1;
-            } else if rect_contains(TOUR_W as f32 - 124.0, TOUR_H as f32 - 64.0, 98.0, 36.0, x, y)
-            {
+                let _ = PostMessageW(tw.main_hwnd, WM_APP + 53, WPARAM(0), LPARAM(0));
+            } else if rect_contains(w - 134.0, h - 66.0, 100.0, 36.0, x, y) {
                 if tw.step + 1 >= 6 {
                     tw.visible = false;
                     tw.finished = true;
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 } else {
                     tw.step += 1;
+                    let _ = PostMessageW(tw.main_hwnd, WM_APP + 53, WPARAM(0), LPARAM(0));
                 }
             }
             LRESULT(0)

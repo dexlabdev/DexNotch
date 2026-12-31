@@ -1,20 +1,28 @@
 use std::mem::ManuallyDrop;
 use windows::core::{Interface, HSTRING};
-use windows::Foundation::Numerics::Vector2;
+use windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::{
     Compositor, ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual,
 };
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
-    D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
+    D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1,
-    ID2D1RoundedRectangleGeometry, ID2D1SolidColorBrush, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_ROUNDED_RECT,
+    D2D1CreateFactory, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
+    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+    D2D1_BRUSH_PROPERTIES, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM,
+    D2D1_DASH_STYLE_SOLID, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, ID2D1Bitmap1,
+    ID2D1Device, ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1Geometry,
+    ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RadialGradientBrush, ID2D1RenderTarget,
+    ID2D1RoundedRectangleGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
@@ -32,7 +40,9 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -78,6 +88,20 @@ impl Color {
         Self { a: a.clamp(0.0, 1.0), ..self }
     }
 
+    pub fn scale_alpha(self, factor: f32) -> Self {
+        self.with_alpha(self.a * factor.clamp(0.0, 1.0))
+    }
+
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        let u = t.clamp(0.0, 1.0);
+        Self {
+            r: self.r + (other.r - self.r) * u,
+            g: self.g + (other.g - self.g) * u,
+            b: self.b + (other.b - self.b) * u,
+            a: self.a + (other.a - self.a) * u,
+        }
+    }
+
     pub fn to_d2d(self) -> D2D1_COLOR_F {
         D2D1_COLOR_F {
             r: self.r,
@@ -86,6 +110,204 @@ impl Color {
             a: self.a,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct GradStop {
+    pub pos: f32,
+    pub color: Color,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct NotchMetrics {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub rb: f32,
+    pub rt: f32,
+    pub ear: f32,
+}
+
+/// Computes exact Nusa notch corner radii and concave ear radius from target box and detach/capsule blend.
+pub fn notch_metrics(cx: f32, y: f32, w: f32, h: f32, det: f32, cap: f32) -> NotchMetrics {
+    let op = ((h - 30.0) / 110.0).clamp(0.0, 1.0);
+    let rb_base = (14.0 + 18.0 * op).min(h * 0.5).min(w * 0.5);
+    let rb_cap = (h * 0.5).min(24.0).min(w * 0.5);
+    let rb = rb_base + (rb_cap - rb_base) * cap.clamp(0.0, 1.0);
+    let rt = rb * ((det - 0.3) / 0.7).clamp(0.0, 1.0);
+    let ear = ((10.0 + 12.0 * op) * (1.0 - (det / 0.35).clamp(0.0, 1.0)))
+        .min((h - rb).max(0.0))
+        .max(0.0);
+    NotchMetrics {
+        x: cx - w * 0.5,
+        y,
+        w,
+        h,
+        rb,
+        rt,
+        ear,
+    }
+}
+
+fn matrix_rotation(angle_deg: f32, cx: f32, cy: f32) -> Matrix3x2 {
+    let rad = angle_deg.to_radians();
+    let (s, c) = rad.sin_cos();
+    Matrix3x2 {
+        M11: c,
+        M12: s,
+        M21: -s,
+        M22: c,
+        M31: cx - c * cx + s * cy,
+        M32: cy - s * cx - c * cy,
+    }
+}
+
+/// Builds the Direct2D ID2D1PathGeometry for the Nusa notch (concave top ears + rounded bottom, or detached capsule).
+pub fn build_notch_geometry(gfx: &GfxContext, m: NotchMetrics) -> Option<(ID2D1PathGeometry, D2D_RECT_F)> {
+    unsafe {
+        let geom = gfx.d2d_factory.CreatePathGeometry().ok()?;
+        let sink = geom.Open().ok()?;
+        let x = m.x;
+        let y = m.y;
+        let w = m.w.max(2.0);
+        let h = m.h.max(2.0);
+        let rb = m.rb;
+        let rt = m.rt;
+        let e = m.ear;
+
+        if e > 0.05 {
+            sink.BeginFigure(D2D_POINT_2F { x: x - e, y }, D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(D2D_POINT_2F { x: x + w + e, y });
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: D2D_POINT_2F { x: x + w, y: y + e },
+                size: D2D_SIZE_F { width: e, height: e },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+        } else if rt > 0.05 {
+            sink.BeginFigure(D2D_POINT_2F { x: x + rt, y }, D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(D2D_POINT_2F { x: x + w - rt, y });
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: D2D_POINT_2F { x: x + w, y: y + rt },
+                size: D2D_SIZE_F { width: rt, height: rt },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+        } else {
+            sink.BeginFigure(D2D_POINT_2F { x, y }, D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(D2D_POINT_2F { x: x + w, y });
+        }
+
+        if (y + h - rb) > (y + e.max(rt)) {
+            sink.AddLine(D2D_POINT_2F { x: x + w, y: y + h - rb });
+        }
+        if rb > 0.05 {
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: D2D_POINT_2F { x: x + w - rb, y: y + h },
+                size: D2D_SIZE_F { width: rb, height: rb },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+            sink.AddLine(D2D_POINT_2F { x: x + rb, y: y + h });
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: D2D_POINT_2F { x, y: y + h - rb },
+                size: D2D_SIZE_F { width: rb, height: rb },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+        } else {
+            sink.AddLine(D2D_POINT_2F { x, y: y + h });
+        }
+
+        if e > 0.05 {
+            sink.AddLine(D2D_POINT_2F { x, y: y + e });
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: D2D_POINT_2F { x: x - e, y },
+                size: D2D_SIZE_F { width: e, height: e },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+        } else if rt > 0.05 {
+            sink.AddLine(D2D_POINT_2F { x, y: y + rt });
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: D2D_POINT_2F { x: x + rt, y },
+                size: D2D_SIZE_F { width: rt, height: rt },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+        } else {
+            sink.AddLine(D2D_POINT_2F { x, y });
+        }
+
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close().ok()?;
+
+        let bounds = D2D_RECT_F {
+            left: x - e - 1.0,
+            top: y - 1.0,
+            right: x + w + e + 1.0,
+            bottom: y + h + 1.0,
+        };
+        Some((geom.into(), bounds))
+    }
+}
+
+/// Samples the notch outline as GDI POINTs so SetWindowRgn matches the concave-ear silhouette cleanly.
+pub fn notch_region_points(m: NotchMetrics) -> Vec<POINT> {
+    let mut pts = Vec::with_capacity(48);
+    let x = m.x;
+    let y = m.y;
+    let w = m.w.max(2.0);
+    let h = m.h.max(2.0);
+    let rb = m.rb;
+    let rt = m.rt;
+    let e = m.ear;
+    let push = |pts: &mut Vec<POINT>, px: f32, py: f32| {
+        pts.push(POINT {
+            x: px.round() as i32,
+            y: py.round() as i32,
+        });
+    };
+    let sample_arc = |pts: &mut Vec<POINT>, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, steps: usize| {
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let a = a0 + (a1 - a0) * t;
+            push(pts, cx + r * a.cos(), cy + r * a.sin());
+        }
+    };
+
+    let pi = std::f32::consts::PI;
+    if e > 0.5 {
+        push(&mut pts, x - e, y);
+        sample_arc(&mut pts, x + w + e, y + e, e, -pi * 0.5, -pi, 8);
+    } else if rt > 0.5 {
+        sample_arc(&mut pts, x + w - rt, y + rt, rt, -pi * 0.5, 0.0, 6);
+    } else {
+        push(&mut pts, x, y);
+        push(&mut pts, x + w, y);
+    }
+
+    if rb > 0.5 {
+        sample_arc(&mut pts, x + w - rb, y + h - rb, rb, 0.0, pi * 0.5, 8);
+        sample_arc(&mut pts, x + rb, y + h - rb, rb, pi * 0.5, pi, 8);
+    } else {
+        push(&mut pts, x + w, y + h);
+        push(&mut pts, x, y + h);
+    }
+
+    if e > 0.5 {
+        sample_arc(&mut pts, x - e, y + e, e, 0.0, -pi * 0.5, 8);
+    } else if rt > 0.5 {
+        sample_arc(&mut pts, x + rt, y + rt, rt, pi, pi * 1.5, 6);
+    }
+    pts
 }
 
 pub struct GfxContext {
@@ -220,6 +442,16 @@ impl GfxContext {
             } else {
                 DWRITE_WORD_WRAPPING_NO_WRAP
             });
+            if !wrap {
+                if let Ok(ellipsis) = self.dwrite.CreateEllipsisTrimmingSign(&fmt) {
+                    let trim = DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        delimiter: 0,
+                        delimiterCount: 0,
+                    };
+                    let _ = fmt.SetTrimming(&trim, Some(&ellipsis));
+                }
+            }
             Some(fmt)
         }
     }
@@ -393,6 +625,118 @@ impl WindowSurface {
         }
     }
 
+    pub fn linear_gradient_brush(
+        &self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        stops: &[GradStop],
+    ) -> Option<ID2D1LinearGradientBrush> {
+        if stops.is_empty() {
+            return None;
+        }
+        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|s| D2D1_GRADIENT_STOP {
+                position: s.pos,
+                color: s.color.to_d2d(),
+            })
+            .collect();
+        unsafe {
+            let rt: ID2D1RenderTarget = self.dc.cast().ok()?;
+            let col = rt
+                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .ok()?;
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x: x0, y: y0 },
+                endPoint: D2D_POINT_2F { x: x1, y: y1 },
+            };
+            let bp = D2D1_BRUSH_PROPERTIES {
+                opacity: 1.0,
+                transform: Matrix3x2::identity(),
+            };
+            rt.CreateLinearGradientBrush(&props, Some(&bp), &col).ok()
+        }
+    }
+
+    pub fn radial_gradient_brush(
+        &self,
+        cx: f32,
+        cy: f32,
+        rx: f32,
+        ry: f32,
+        stops: &[GradStop],
+    ) -> Option<ID2D1RadialGradientBrush> {
+        if stops.is_empty() || rx <= 0.1 || ry <= 0.1 {
+            return None;
+        }
+        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|s| D2D1_GRADIENT_STOP {
+                position: s.pos,
+                color: s.color.to_d2d(),
+            })
+            .collect();
+        unsafe {
+            let rt: ID2D1RenderTarget = self.dc.cast().ok()?;
+            let col = rt
+                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .ok()?;
+            let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: D2D_POINT_2F { x: cx, y: cy },
+                gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 },
+                radiusX: rx,
+                radiusY: ry,
+            };
+            let bp = D2D1_BRUSH_PROPERTIES {
+                opacity: 1.0,
+                transform: Matrix3x2::identity(),
+            };
+            rt.CreateRadialGradientBrush(&props, Some(&bp), &col).ok()
+        }
+    }
+
+    pub fn dashed_stroke_style(
+        &self,
+        gfx: &GfxContext,
+        dash: f32,
+        gap: f32,
+        round: bool,
+    ) -> Option<ID2D1StrokeStyle> {
+        let cap = if round { D2D1_CAP_STYLE_ROUND } else { D2D1_CAP_STYLE_FLAT };
+        let props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: cap,
+            endCap: cap,
+            dashCap: cap,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            miterLimit: 10.0,
+            dashStyle: D2D1_DASH_STYLE_CUSTOM,
+            dashOffset: 0.0,
+        };
+        let dashes = [dash.max(0.5), gap.max(0.5)];
+        unsafe {
+            let f0: ID2D1Factory = gfx.d2d_factory.cast().ok()?;
+            f0.CreateStrokeStyle(&props, Some(&dashes)).ok()
+        }
+    }
+
+    pub fn round_stroke_style(&self, gfx: &GfxContext) -> Option<ID2D1StrokeStyle> {
+        let props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            dashCap: D2D1_CAP_STYLE_ROUND,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            miterLimit: 10.0,
+            dashStyle: D2D1_DASH_STYLE_SOLID,
+            dashOffset: 0.0,
+        };
+        unsafe {
+            let f0: ID2D1Factory = gfx.d2d_factory.cast().ok()?;
+            f0.CreateStrokeStyle(&props, None).ok()
+        }
+    }
+
     fn bind_backbuffer(&mut self) -> Result<(), String> {
         unsafe {
             self.dc.SetTarget(None);
@@ -522,8 +866,470 @@ impl WindowSurface {
         }
     }
 
+    pub fn fill_geometry(&self, geom: &ID2D1Geometry, color: Color) {
+        if color.a <= 0.001 {
+            return;
+        }
+        if let Some(b) = self.brush(color) {
+            unsafe {
+                self.dc.FillGeometry(geom, &b, None);
+            }
+        }
+    }
+
+    pub fn fill_geometry_gradient(
+        &self,
+        geom: &ID2D1Geometry,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        stops: &[GradStop],
+    ) {
+        if let Some(b) = self.linear_gradient_brush(x0, y0, x1, y1, stops) {
+            unsafe {
+                self.dc.FillGeometry(geom, &b, None);
+            }
+        }
+    }
+
+    pub fn stroke_geometry(&self, geom: &ID2D1Geometry, stroke: f32, color: Color) {
+        if color.a <= 0.001 || stroke <= 0.0 {
+            return;
+        }
+        if let Some(b) = self.brush(color) {
+            unsafe {
+                self.dc.DrawGeometry(geom, &b, stroke, None);
+            }
+        }
+    }
+
+    /// Strokes a glass rim gradient matching Nusa's diagonal gRim stop weights.
+    pub fn stroke_geometry_rim(
+        &self,
+        geom: &ID2D1Geometry,
+        bounds: D2D_RECT_F,
+        stroke: f32,
+        alpha: f32,
+    ) {
+        let stops = [
+            GradStop { pos: 0.00, color: Color::rgba(255, 255, 255, 0.34 * alpha) },
+            GradStop { pos: 0.24, color: Color::rgba(255, 255, 255, 0.09 * alpha) },
+            GradStop { pos: 0.50, color: Color::rgba(255, 255, 255, 0.028 * alpha) },
+            GradStop { pos: 0.74, color: Color::rgba(255, 255, 255, 0.04 * alpha) },
+            GradStop { pos: 1.00, color: Color::rgba(255, 255, 255, 0.16 * alpha) },
+        ];
+        if let Some(b) = self.linear_gradient_brush(
+            bounds.left,
+            bounds.top,
+            bounds.right,
+            bounds.bottom,
+            &stops,
+        ) {
+            unsafe {
+                self.dc.DrawGeometry(geom, &b, stroke, None);
+            }
+        }
+    }
+
+    pub fn stroke_round_rect_rim(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        stroke: f32,
+        alpha: f32,
+    ) {
+        if w <= 0.0 || h <= 0.0 || alpha <= 0.001 {
+            return;
+        }
+        let stops = [
+            GradStop { pos: 0.00, color: Color::rgba(255, 255, 255, 0.32 * alpha) },
+            GradStop { pos: 0.25, color: Color::rgba(255, 255, 255, 0.08 * alpha) },
+            GradStop { pos: 0.55, color: Color::rgba(255, 255, 255, 0.025 * alpha) },
+            GradStop { pos: 1.00, color: Color::rgba(255, 255, 255, 0.14 * alpha) },
+        ];
+        if let Some(b) = self.linear_gradient_brush(x, y, x + w, y + h, &stops) {
+            let rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: x,
+                    top: y,
+                    right: x + w,
+                    bottom: y + h,
+                },
+                radiusX: r,
+                radiusY: r,
+            };
+            unsafe {
+                self.dc.DrawRoundedRectangle(&rr, &b, stroke, None);
+            }
+        }
+    }
+
+    pub fn stroke_round_rect_dashed(
+        &self,
+        gfx: &GfxContext,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        stroke: f32,
+        color: Color,
+        dash: f32,
+        gap: f32,
+    ) {
+        if w <= 0.0 || h <= 0.0 || color.a <= 0.001 {
+            return;
+        }
+        if let (Some(b), Some(st)) = (
+            self.brush(color),
+            self.dashed_stroke_style(gfx, dash / stroke.max(0.5), gap / stroke.max(0.5), true),
+        ) {
+            let rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: x,
+                    top: y,
+                    right: x + w,
+                    bottom: y + h,
+                },
+                radiusX: r,
+                radiusY: r,
+            };
+            unsafe {
+                self.dc.DrawRoundedRectangle(&rr, &b, stroke, &st);
+            }
+        }
+    }
+
+    pub fn fill_round_rect_grad(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        stops: &[GradStop],
+    ) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        if let Some(b) = self.linear_gradient_brush(x0, y0, x1, y1, stops) {
+            let rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: x,
+                    top: y,
+                    right: x + w,
+                    bottom: y + h,
+                },
+                radiusX: r,
+                radiusY: r,
+            };
+            unsafe {
+                self.dc.FillRoundedRectangle(&rr, &b);
+            }
+        }
+    }
+
+    pub fn fill_radial_ellipse(&self, cx: f32, cy: f32, rx: f32, ry: f32, stops: &[GradStop]) {
+        if let Some(b) = self.radial_gradient_brush(cx, cy, rx, ry, stops) {
+            let el = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: rx,
+                radiusY: ry,
+            };
+            unsafe {
+                self.dc.FillEllipse(&el, &b);
+            }
+        }
+    }
+
+    pub fn fill_ellipse(&self, cx: f32, cy: f32, rx: f32, ry: f32, color: Color) {
+        if rx <= 0.0 || ry <= 0.0 || color.a <= 0.001 {
+            return;
+        }
+        if let Some(b) = self.brush(color) {
+            let el = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: rx,
+                radiusY: ry,
+            };
+            unsafe {
+                self.dc.FillEllipse(&el, &b);
+            }
+        }
+    }
+
+    pub fn fill_ellipse_rot(
+        &self,
+        cx: f32,
+        cy: f32,
+        rx: f32,
+        ry: f32,
+        angle_deg: f32,
+        color: Color,
+    ) {
+        if rx <= 0.0 || ry <= 0.0 || color.a <= 0.001 {
+            return;
+        }
+        let Some(b) = self.brush(color) else { return };
+        unsafe {
+            let mut prev = Matrix3x2::default();
+            self.dc.GetTransform(&mut prev);
+            let rot = matrix_rotation(angle_deg, cx, cy);
+            self.dc.SetTransform(&(rot * prev));
+            let el = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: rx,
+                radiusY: ry,
+            };
+            self.dc.FillEllipse(&el, &b);
+            self.dc.SetTransform(&prev);
+        }
+    }
+
+    /// Draws an arc centered at (cx, cy) from start_deg clockwise by sweep_deg.
+    pub fn draw_arc(
+        &self,
+        gfx: &GfxContext,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        start_deg: f32,
+        sweep_deg: f32,
+        stroke: f32,
+        color: Color,
+        round_cap: bool,
+    ) {
+        if radius <= 0.5 || sweep_deg.abs() < 0.2 || color.a <= 0.001 {
+            return;
+        }
+        let sweep = sweep_deg.clamp(-359.8, 359.8);
+        let a0 = start_deg.to_radians();
+        let a1 = (start_deg + sweep).to_radians();
+        let p0 = D2D_POINT_2F {
+            x: cx + radius * a0.cos(),
+            y: cy + radius * a0.sin(),
+        };
+        let p1 = D2D_POINT_2F {
+            x: cx + radius * a1.cos(),
+            y: cy + radius * a1.sin(),
+        };
+        let large_arc = if sweep.abs() > 180.0 {
+            D2D1_ARC_SIZE_LARGE
+        } else {
+            D2D1_ARC_SIZE_SMALL
+        };
+        let dir = if sweep >= 0.0 {
+            D2D1_SWEEP_DIRECTION_CLOCKWISE
+        } else {
+            D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+        };
+        unsafe {
+            let Ok(geom) = gfx.d2d_factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = geom.Open() else { return };
+            sink.BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: p1,
+                size: D2D_SIZE_F {
+                    width: radius,
+                    height: radius,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: dir,
+                arcSize: large_arc,
+            });
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            if sink.Close().is_err() {
+                return;
+            }
+            if let Some(b) = self.brush(color) {
+                let st = if round_cap { self.round_stroke_style(gfx) } else { None };
+                self.dc.DrawGeometry(&geom, &b, stroke, st.as_ref());
+            }
+        }
+    }
+
+    pub fn draw_ring(
+        &self,
+        gfx: &GfxContext,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        progress: f32,
+        stroke: f32,
+        bg: Color,
+        fg: Color,
+    ) {
+        if let Some(b) = self.brush(bg) {
+            let el = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: radius,
+                radiusY: radius,
+            };
+            unsafe {
+                self.dc.DrawEllipse(&el, &b, stroke, None);
+            }
+        }
+        let p = progress.clamp(0.0, 1.0);
+        if p > 0.002 {
+            self.draw_arc(gfx, cx, cy, radius, -90.0, 359.8 * p, stroke, fg, true);
+        }
+    }
+
+    pub fn draw_polyline(
+        &self,
+        gfx: &GfxContext,
+        pts: &[(f32, f32)],
+        stroke: f32,
+        color: Color,
+        closed: bool,
+        round_cap: bool,
+    ) {
+        if pts.len() < 2 || color.a <= 0.001 {
+            return;
+        }
+        unsafe {
+            let Ok(geom) = gfx.d2d_factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = geom.Open() else { return };
+            sink.BeginFigure(D2D_POINT_2F { x: pts[0].0, y: pts[0].1 }, D2D1_FIGURE_BEGIN_HOLLOW);
+            for &(px, py) in &pts[1..] {
+                sink.AddLine(D2D_POINT_2F { x: px, y: py });
+            }
+            sink.EndFigure(if closed {
+                D2D1_FIGURE_END_CLOSED
+            } else {
+                D2D1_FIGURE_END_OPEN
+            });
+            if sink.Close().is_err() {
+                return;
+            }
+            if let Some(b) = self.brush(color) {
+                let st = if round_cap { self.round_stroke_style(gfx) } else { None };
+                self.dc.DrawGeometry(&geom, &b, stroke, st.as_ref());
+            }
+        }
+    }
+
+    pub fn fill_polygon(&self, gfx: &GfxContext, pts: &[(f32, f32)], color: Color) {
+        if pts.len() < 3 || color.a <= 0.001 {
+            return;
+        }
+        unsafe {
+            let Ok(geom) = gfx.d2d_factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = geom.Open() else { return };
+            sink.BeginFigure(D2D_POINT_2F { x: pts[0].0, y: pts[0].1 }, D2D1_FIGURE_BEGIN_FILLED);
+            for &(px, py) in &pts[1..] {
+                sink.AddLine(D2D_POINT_2F { x: px, y: py });
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if sink.Close().is_err() {
+                return;
+            }
+            if let Some(b) = self.brush(color) {
+                self.dc.FillGeometry(&geom, &b, None);
+            }
+        }
+    }
+
+    /// Renders Nusa's cyan-halo glowing eyes (`eyes(cx, cy)`).
+    pub fn draw_mascot_eyes(
+        &self,
+        cx: f32,
+        cy: f32,
+        sep: f32,
+        scale: f32,
+        blink_scale_y: f32,
+        look_dx: f32,
+        look_dy: f32,
+        smile_t: f32,
+    ) {
+        let half = sep * 0.5;
+        let halo_stops = [
+            GradStop { pos: 0.00, color: Color::rgba(140, 217, 255, 0.55) },
+            GradStop { pos: 0.60, color: Color::rgba(89, 166, 255, 0.15) },
+            GradStop { pos: 1.00, color: Color::rgba(77, 140, 255, 0.0) },
+        ];
+        for side in [-1.0_f32, 1.0_f32] {
+            let ex = cx + side * half + look_dx;
+            let ey = cy + look_dy;
+            self.fill_radial_ellipse(ex, ey, 8.6 * scale, 12.0 * scale, &halo_stops);
+            if smile_t > 0.5 {
+                // Happy squinted arc `^ ^`
+                let r = 4.6 * scale;
+                let pts = [
+                    (ex - r, ey + 1.5 * scale),
+                    (ex - r * 0.5, ey - 1.5 * scale),
+                    (ex, ey - 2.6 * scale),
+                    (ex + r * 0.5, ey - 1.5 * scale),
+                    (ex + r, ey + 1.5 * scale),
+                ];
+                if let Some(b) = self.brush(Color::rgb(255, 255, 255)) {
+                    for w in pts.windows(2) {
+                        unsafe {
+                            self.dc.DrawLine(
+                                D2D_POINT_2F { x: w[0].0, y: w[0].1 },
+                                D2D_POINT_2F { x: w[1].0, y: w[1].1 },
+                                &b,
+                                2.2 * scale,
+                                None,
+                            );
+                        }
+                    }
+                }
+            } else {
+                let ry = (5.4 * scale * blink_scale_y).max(0.8 * scale);
+                self.fill_ellipse(ex, ey, 3.7 * scale, ry, Color::rgb(255, 255, 255));
+            }
+        }
+    }
+
+    /// Renders Nusa's 6-petal Ask AI loading spinner.
+    pub fn draw_petal_spinner(&self, cx: f32, cy: f32, angle_deg: f32, scale: f32, opacity: f32) {
+        if opacity <= 0.01 {
+            return;
+        }
+        let rad_orbit = 6.2 * scale;
+        for i in 0..6 {
+            let deg = angle_deg + i as f32 * 60.0;
+            let theta = deg.to_radians();
+            let px = cx + rad_orbit * theta.cos();
+            let py = cy + rad_orbit * theta.sin();
+            let col = Color::rgba(255, 255, 255, opacity * (0.45 + 0.55 * ((i as f32) / 5.0)));
+            self.fill_ellipse_rot(px, py, 1.65 * scale, 2.9 * scale, deg + 90.0, col);
+        }
+    }
+
     pub fn fill_circle(&self, cx: f32, cy: f32, radius: f32, color: Color) {
         self.fill_round_rect(cx - radius, cy - radius, radius * 2.0, radius * 2.0, radius, color);
+    }
+
+    pub fn stroke_circle(&self, cx: f32, cy: f32, radius: f32, stroke: f32, color: Color) {
+        if radius <= 0.1 || color.a <= 0.001 {
+            return;
+        }
+        if let Some(b) = self.brush(color) {
+            let el = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: radius,
+                radiusY: radius,
+            };
+            unsafe {
+                self.dc.DrawEllipse(&el, &b, stroke, None);
+            }
+        }
     }
 
     pub fn draw_line(&self, x1: f32, y1: f32, x2: f32, y2: f32, stroke: f32, color: Color) {
@@ -554,6 +1360,24 @@ impl WindowSurface {
         color: Color,
         wrap: bool,
     ) {
+        self.draw_text_styled(gfx, text, x, y, w, h, size, weight, align, color, wrap, false);
+    }
+
+    pub fn draw_text_styled(
+        &self,
+        gfx: &GfxContext,
+        text: &str,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        size: f32,
+        weight: FontWeight,
+        align: TextAlign,
+        color: Color,
+        wrap: bool,
+        strike: bool,
+    ) {
         if text.is_empty() || w <= 1.0 || h <= 1.0 || color.a <= 0.001 {
             return;
         }
@@ -568,16 +1392,50 @@ impl WindowSurface {
         let Some(layout) = gfx.text_layout(text, &fmt, w, h) else {
             return;
         };
+        if strike {
+            let len = text.encode_utf16().count() as u32;
+            unsafe {
+                let _ = layout.SetStrikethrough(
+                    true,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: len,
+                    },
+                );
+            }
+        }
         if let Some(b) = self.brush(color) {
             unsafe {
+                let mut opts =
+                    windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+                if !wrap {
+                    opts |= windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP;
+                }
                 self.dc.DrawTextLayout(
                     D2D_POINT_2F { x, y },
                     &layout,
                     &b,
-                    windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                    opts,
                 );
             }
         }
+    }
+
+    pub fn push_geometry_clip(&self, geom: &ID2D1Geometry, bounds: D2D_RECT_F) -> bool {
+        unsafe {
+            let layer_params = windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS1 {
+                contentBounds: bounds,
+                geometricMask: ManuallyDrop::new(Some(geom.clone())),
+                maskAntialiasMode:
+                    windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                opacityBrush: ManuallyDrop::new(None),
+                layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS1_NONE,
+            };
+            self.dc.PushLayer(&layer_params, None);
+        }
+        true
     }
 
     pub fn push_round_clip(&self, gfx: &GfxContext, x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
@@ -662,6 +1520,131 @@ impl WindowSurface {
                 None,
             );
         }
+    }
+
+    /// Draws Nusa's two-tone rounded inbox tray + downward arrow icon for the Shelf drop zone.
+    pub fn draw_shelf_tray_icon(&self, gfx: &GfxContext, icx: f32, icy: f32) {
+        let tray_w = 13.0_f32;
+        let top_w = 9.2_f32;
+        let r_bot = 3.6_f32;
+        let r_top = 2.0_f32;
+
+        // 1. Recessed darker open tray pocket (rounded top corners, angled side walls)
+        if let Ok(pocket) = unsafe { gfx.d2d_factory.CreatePathGeometry() } {
+            if let Ok(sink) = unsafe { pocket.Open() } {
+                unsafe {
+                    sink.BeginFigure(
+                        D2D_POINT_2F { x: icx - top_w + r_top, y: icy - 2.2 },
+                        D2D1_FIGURE_BEGIN_FILLED,
+                    );
+                    sink.AddLine(D2D_POINT_2F { x: icx + top_w - r_top, y: icy - 2.2 });
+                    sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: D2D_POINT_2F { x: icx + top_w, y: icy - 2.2 + r_top },
+                        size: D2D_SIZE_F { width: r_top, height: r_top },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: D2D1_ARC_SIZE_SMALL,
+                    });
+                    sink.AddLine(D2D_POINT_2F { x: icx + tray_w, y: icy + 5.2 });
+                    sink.AddLine(D2D_POINT_2F { x: icx + tray_w, y: icy + 13.4 - r_bot });
+                    sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: D2D_POINT_2F { x: icx + tray_w - r_bot, y: icy + 13.4 },
+                        size: D2D_SIZE_F { width: r_bot, height: r_bot },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: D2D1_ARC_SIZE_SMALL,
+                    });
+                    sink.AddLine(D2D_POINT_2F { x: icx - tray_w + r_bot, y: icy + 13.4 });
+                    sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: D2D_POINT_2F { x: icx - tray_w, y: icy + 13.4 - r_bot },
+                        size: D2D_SIZE_F { width: r_bot, height: r_bot },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: D2D1_ARC_SIZE_SMALL,
+                    });
+                    sink.AddLine(D2D_POINT_2F { x: icx - tray_w, y: icy + 5.2 });
+                    sink.AddLine(D2D_POINT_2F { x: icx - top_w, y: icy - 2.2 + r_top });
+                    sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: D2D_POINT_2F { x: icx - top_w + r_top, y: icy - 2.2 },
+                        size: D2D_SIZE_F { width: r_top, height: r_top },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: D2D1_ARC_SIZE_SMALL,
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    let _ = sink.Close();
+                }
+                let pocket_geom: ID2D1Geometry = pocket.into();
+                self.fill_geometry(&pocket_geom, Color::rgba(255, 255, 255, 0.22));
+            }
+        }
+
+        // 2. Smooth silver-grey front lip with wide curved crescent cutout & rounded outer corners
+        if let Ok(front) = unsafe { gfx.d2d_factory.CreatePathGeometry() } {
+            if let Ok(sink) = unsafe { front.Open() } {
+                let y_lip = icy + 4.8;
+                let y_bot = icy + 13.6;
+                let dip_w = 5.4_f32;
+                unsafe {
+                    sink.BeginFigure(
+                        D2D_POINT_2F { x: icx - tray_w, y: y_lip },
+                        D2D1_FIGURE_BEGIN_FILLED,
+                    );
+                    sink.AddLine(D2D_POINT_2F { x: icx - dip_w, y: y_lip });
+                    sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: D2D_POINT_2F { x: icx + dip_w, y: y_lip },
+                        size: D2D_SIZE_F { width: dip_w, height: 4.5 },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                        arcSize: D2D1_ARC_SIZE_SMALL,
+                    });
+                    sink.AddLine(D2D_POINT_2F { x: icx + tray_w, y: y_lip });
+                    sink.AddLine(D2D_POINT_2F { x: icx + tray_w, y: y_bot - r_bot });
+                    sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: D2D_POINT_2F { x: icx + tray_w - r_bot, y: y_bot },
+                        size: D2D_SIZE_F { width: r_bot, height: r_bot },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: D2D1_ARC_SIZE_SMALL,
+                    });
+                    sink.AddLine(D2D_POINT_2F { x: icx - tray_w + r_bot, y: y_bot });
+                    sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: D2D_POINT_2F { x: icx - tray_w, y: y_bot - r_bot },
+                        size: D2D_SIZE_F { width: r_bot, height: r_bot },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: D2D1_ARC_SIZE_SMALL,
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    let _ = sink.Close();
+                }
+                let front_geom: ID2D1Geometry = front.into();
+                self.fill_geometry(&front_geom, Color::rgba(255, 255, 255, 0.68));
+            }
+        }
+
+        // 3. Soft rounded downward arrow descending into the tray
+        let arrow_col = Color::rgba(255, 255, 255, 0.44);
+        self.draw_polyline(
+            gfx,
+            &[(icx, icy - 13.5), (icx, icy - 3.0)],
+            2.0,
+            arrow_col,
+            false,
+            true,
+        );
+        self.draw_polyline(
+            gfx,
+            &[
+                (icx - 4.0, icy - 6.8),
+                (icx, icy - 2.6),
+                (icx + 4.0, icy - 6.8),
+            ],
+            2.0,
+            arrow_col,
+            false,
+            true,
+        );
     }
 }
 
