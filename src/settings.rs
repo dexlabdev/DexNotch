@@ -186,14 +186,21 @@ impl SettingsWindow {
         let Some(surf) = self.surface.as_ref() else { return };
         let w = SET_W as f32;
         let h = SET_H as f32;
-        surf.update_glass_clip(gfx, 0.0, 0.0, w, h, 18.0, 0.94);
+        // Dark Black + Graphite Settings surface (`654x600`, `182px` sidebar)
+        surf.update_glass_clip(gfx, 0.0, 0.0, w, h, 18.0, 0.96);
         surf.begin_draw();
 
-        // Main surface matching Nusa (`654x600`, `182px` sidebar)
-        surf.fill_round_rect(0.0, 0.0, w, h, 18.0, Color::rgb(16, 17, 21));
-        surf.fill_round_rect(8.0, 8.0, SIDEBAR_W - 8.0, h - 16.0, 12.0, Color::rgba(255, 255, 255, 0.03));
-        surf.draw_line(SIDEBAR_W + 4.0, 12.0, SIDEBAR_W + 4.0, h - 12.0, 0.7, Color::rgba(255, 255, 255, 0.07));
-        surf.stroke_round_rect_rim(0.5, 0.5, w - 1.0, h - 1.0, 18.0, 0.9, 0.85);
+        let bg_black = Color::rgb(6, 6, 8);
+        let sidebar_graphite = Color::rgb(13, 14, 18);
+        let card_graphite = Color::rgb(20, 22, 27);
+        let card_border = Color::rgba(255, 255, 255, 0.08);
+        let pill_graphite = Color::rgb(34, 37, 45);
+        let pill_border = Color::rgba(255, 255, 255, 0.09);
+
+        surf.fill_round_rect(0.0, 0.0, w, h, 18.0, bg_black);
+        surf.fill_round_rect(8.0, 8.0, SIDEBAR_W - 8.0, h - 16.0, 14.0, sidebar_graphite);
+        surf.stroke_round_rect(8.0, 8.0, SIDEBAR_W - 8.0, h - 16.0, 14.0, 0.75, Color::rgba(255, 255, 255, 0.065));
+        surf.stroke_round_rect_rim(0.5, 0.5, w - 1.0, h - 1.0, 18.0, 1.0, 0.90);
 
         surf.draw_text(
             gfx,
@@ -202,7 +209,7 @@ impl SettingsWindow {
             20.0,
             144.0,
             26.0,
-            17.0,
+            17.5,
             FontWeight::Bold,
             TextAlign::Left,
             Color::rgb(255, 255, 255),
@@ -218,27 +225,43 @@ impl SettingsWindow {
             10.5,
             FontWeight::Regular,
             TextAlign::Left,
-            Color::rgba(255, 255, 255, 0.45),
+            Color::rgba(255, 255, 255, 0.48),
             false,
         );
+
+        let tab_accents = [
+            Color::rgb(10, 132, 255),
+            Color::rgb(140, 107, 255),
+            Color::rgb(255, 84, 110),
+            Color::rgb(51, 199, 173),
+            Color::rgb(140, 217, 255),
+            Color::rgb(255, 214, 10),
+            Color::rgb(255, 69, 59),
+            Color::rgb(255, 194, 71),
+            Color::rgb(48, 199, 89),
+        ];
 
         for (idx, (t, label)) in SettingsTab::all().iter().enumerate() {
             let y = 74.0 + idx as f32 * 38.0;
             let active = *t == self.tab;
+            let acc = tab_accents.get(idx).copied().unwrap_or(Color::rgb(10, 132, 255));
             if active {
-                surf.fill_round_rect(14.0, y, SIDEBAR_W - 20.0, 32.0, 9.0, Color::rgba(10, 132, 255, 0.22));
+                surf.fill_round_rect(14.0, y, SIDEBAR_W - 20.0, 32.0, 10.0, Color::rgb(27, 30, 38));
+                surf.stroke_round_rect(14.0, y, SIDEBAR_W - 20.0, 32.0, 10.0, 0.8, Color::rgba(255, 255, 255, 0.14));
+                surf.fill_round_rect(17.0, y + 7.0, 3.0, 18.0, 1.5, acc);
             }
+            surf.fill_circle(27.0, y + 16.0, 3.2, if active { acc } else { acc.with_alpha(0.55) });
             surf.draw_text(
                 gfx,
                 label,
-                24.0,
+                36.0,
                 y,
-                SIDEBAR_W - 36.0,
+                SIDEBAR_W - 46.0,
                 32.0,
-                12.5,
+                12.2,
                 if active { FontWeight::SemiBold } else { FontWeight::Regular },
                 TextAlign::Left,
-                if active { Color::rgb(255, 255, 255) } else { Color::rgba(255, 255, 255, 0.68) },
+                if active { Color::rgb(255, 255, 255) } else { Color::rgba(255, 255, 255, 0.66) },
                 false,
             );
             self.hits.push(HitItem {
@@ -252,7 +275,8 @@ impl SettingsWindow {
         }
 
         // Bottom sidebar shortcut pill: Data Folder
-        surf.fill_round_rect(14.0, h - 46.0, SIDEBAR_W - 20.0, 30.0, 9.0, Color::rgba(255, 255, 255, 0.05));
+        surf.fill_round_rect(14.0, h - 46.0, SIDEBAR_W - 20.0, 30.0, 10.0, card_graphite);
+        surf.stroke_round_rect(14.0, h - 46.0, SIDEBAR_W - 20.0, 30.0, 10.0, 0.75, card_border);
         surf.draw_text(
             gfx,
             "Open Data Folder",
@@ -263,7 +287,7 @@ impl SettingsWindow {
             11.0,
             FontWeight::Medium,
             TextAlign::Center,
-            Color::rgba(255, 255, 255, 0.72),
+            Color::rgba(255, 255, 255, 0.78),
             false,
         );
         self.hits.push(HitItem {
@@ -276,9 +300,10 @@ impl SettingsWindow {
         });
 
         // Close button top-right
-        surf.fill_circle(w - 24.0, 24.0, 12.0, Color::rgba(255, 255, 255, 0.08));
-        surf.draw_line(w - 28.0, 20.0, w - 20.0, 28.0, 1.6, Color::rgba(255, 255, 255, 0.8));
-        surf.draw_line(w - 28.0, 28.0, w - 20.0, 20.0, 1.6, Color::rgba(255, 255, 255, 0.8));
+        surf.fill_circle(w - 24.0, 24.0, 12.0, Color::rgb(25, 27, 34));
+        surf.stroke_circle(w - 24.0, 24.0, 11.6, 0.8, Color::rgba(255, 255, 255, 0.12));
+        surf.draw_line(w - 28.0, 20.0, w - 20.0, 28.0, 1.6, Color::rgba(255, 255, 255, 0.82));
+        surf.draw_line(w - 28.0, 28.0, w - 20.0, 20.0, 1.6, Color::rgba(255, 255, 255, 0.82));
         self.hits.push(HitItem {
             x: w - 38.0,
             y: 10.0,
@@ -311,16 +336,17 @@ impl SettingsWindow {
 
         let mut hits = std::mem::take(&mut self.hits);
         let mut y = 60.0 - self.scroll_y;
-        let clip_pushed = surf.push_round_clip(gfx, cx - 2.0, 56.0, cw + 4.0, h - 68.0, 4.0);
+        let clip_pushed = surf.push_round_clip(gfx, cx - 2.0, 56.0, cw + 4.0, h - 68.0, 6.0);
 
         let draw_toggle = |hits: &mut Vec<HitItem>, y: &mut f32, label: &str, sub: &str, on: bool, id: &'static str, arg: usize| {
-            surf.fill_round_rect(cx, *y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+            surf.fill_round_rect(cx, *y, cw, 48.0, 12.0, card_graphite);
+            surf.stroke_round_rect(cx, *y, cw, 48.0, 12.0, 0.8, card_border);
             surf.draw_text(
                 gfx,
                 label,
-                cx + 12.0,
-                *y + 5.0,
-                cw - 76.0,
+                cx + 13.0,
+                *y + 6.0,
+                cw - 78.0,
                 20.0,
                 13.0,
                 FontWeight::SemiBold,
@@ -331,85 +357,145 @@ impl SettingsWindow {
             surf.draw_text(
                 gfx,
                 sub,
-                cx + 12.0,
-                *y + 24.0,
-                cw - 76.0,
+                cx + 13.0,
+                *y + 25.0,
+                cw - 78.0,
                 18.0,
                 10.5,
                 FontWeight::Regular,
                 TextAlign::Left,
-                Color::rgba(255, 255, 255, 0.50),
+                Color::rgba(255, 255, 255, 0.52),
                 false,
             );
-            let tx = cx + cw - 50.0;
-            let ty = *y + 12.0;
+            let tx = cx + cw - 52.0;
+            let ty = *y + 13.0;
             surf.fill_round_rect(
                 tx,
                 ty,
                 38.0,
                 22.0,
                 11.0,
-                if on { Color::rgb(10, 132, 255) } else { Color::rgba(255, 255, 255, 0.16) },
+                if on { Color::rgb(48, 199, 89) } else { Color::rgb(40, 44, 54) },
             );
+            if !on {
+                surf.stroke_round_rect(tx, ty, 38.0, 22.0, 11.0, 0.7, Color::rgba(255, 255, 255, 0.12));
+            }
             surf.fill_circle(
                 if on { tx + 27.0 } else { tx + 11.0 },
                 ty + 11.0,
                 8.0,
                 Color::rgb(255, 255, 255),
             );
-            hits.push(HitItem { x: cx, y: *y, w: cw, h: 46.0, id, arg });
-            *y += 52.0;
+            hits.push(HitItem { x: cx, y: *y, w: cw, h: 48.0, id, arg });
+            *y += 54.0;
         };
 
         let draw_pills = |hits: &mut Vec<HitItem>, y: &mut f32, label: &str, opts: &[(&str, usize)], selected: usize, id: &'static str| {
-            surf.fill_round_rect(cx, *y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+            surf.fill_round_rect(cx, *y, cw, 48.0, 12.0, card_graphite);
+            surf.stroke_round_rect(cx, *y, cw, 48.0, 12.0, 0.8, card_border);
             surf.draw_text(
                 gfx,
                 label,
-                cx + 12.0,
+                cx + 13.0,
                 *y,
                 148.0,
-                46.0,
+                48.0,
                 13.0,
                 FontWeight::SemiBold,
                 TextAlign::Left,
                 Color::rgb(255, 255, 255),
                 false,
             );
-            let mut px = cx + cw - 10.0;
+            let mut px = cx + cw - 11.0;
             for &(olabel, oval) in opts.iter().rev() {
                 let pw = (olabel.len() as f32 * 7.2 + 18.0).max(44.0);
                 px -= pw;
                 let active = oval == selected;
                 surf.fill_round_rect(
                     px,
-                    *y + 10.0,
+                    *y + 11.0,
                     pw,
                     26.0,
                     13.0,
-                    if active { Color::rgb(10, 132, 255) } else { Color::rgba(255, 255, 255, 0.10) },
+                    if active { Color::rgb(10, 132, 255) } else { pill_graphite },
                 );
+                if !active {
+                    surf.stroke_round_rect(px, *y + 11.0, pw, 26.0, 13.0, 0.7, pill_border);
+                }
                 surf.draw_text(
                     gfx,
                     olabel,
                     px,
-                    *y + 10.0,
+                    *y + 11.0,
                     pw,
                     26.0,
                     11.0,
                     FontWeight::SemiBold,
                     TextAlign::Center,
-                    Color::rgb(255, 255, 255),
+                    if active { Color::rgb(255, 255, 255) } else { Color::rgba(255, 255, 255, 0.78) },
                     false,
                 );
-                hits.push(HitItem { x: px, y: *y + 10.0, w: pw, h: 26.0, id, arg: oval });
+                hits.push(HitItem { x: px, y: *y + 11.0, w: pw, h: 26.0, id, arg: oval });
                 px -= 6.0;
             }
-            *y += 52.0;
+            *y += 54.0;
         };
 
         match self.tab {
             SettingsTab::General => {
+                // Dark Black + Graphite Hero Preview Card for active Notch theme & style
+                surf.fill_round_rect(cx, y, cw, 64.0, 13.0, Color::rgb(16, 17, 22));
+                surf.stroke_round_rect(cx, y, cw, 64.0, 13.0, 0.9, Color::rgba(255, 255, 255, 0.11));
+                let pv_w = 136.0;
+                let pv_h = 26.0;
+                let pv_x = cx + 14.0;
+                let pv_y = y + 19.0;
+                let pv_col = s.theme.body_color(s.glass, s.glass_tint, true);
+                surf.fill_round_rect(pv_x, pv_y, pv_w, pv_h, 13.0, pv_col);
+                surf.stroke_round_rect(pv_x, pv_y, pv_w, pv_h, 13.0, 0.85, Color::rgba(255, 255, 255, 0.24));
+                surf.draw_mascot_eyes(pv_x + 24.0, pv_y + 13.0, 8.0, 0.52, 1.0, 0.0, 0.0, 0.0);
+                surf.draw_text(
+                    gfx,
+                    "12:00",
+                    pv_x + 76.0,
+                    pv_y,
+                    50.0,
+                    pv_h,
+                    10.5,
+                    FontWeight::Bold,
+                    TextAlign::Right,
+                    Color::rgb(255, 255, 255),
+                    false,
+                );
+                let style_name = if s.notch_style == NotchStyle::Floating { "Floating Pill" } else { "Classic Top Notch" };
+                surf.draw_text(
+                    gfx,
+                    &format!("{} Theme · {}%", s.theme.label(), s.size),
+                    cx + 164.0,
+                    y + 14.0,
+                    cw - 178.0,
+                    20.0,
+                    13.0,
+                    FontWeight::Bold,
+                    TextAlign::Left,
+                    Color::rgb(255, 255, 255),
+                    false,
+                );
+                surf.draw_text(
+                    gfx,
+                    &format!("{} · {} glass overlay", style_name, if s.glass || s.theme == NotchTheme::Glass { "Translucent" } else { "Solid" }),
+                    cx + 164.0,
+                    y + 34.0,
+                    cw - 178.0,
+                    18.0,
+                    10.8,
+                    FontWeight::Regular,
+                    TextAlign::Left,
+                    Color::rgba(255, 255, 255, 0.54),
+                    false,
+                );
+                y += 72.0;
+
                 let th_idx = match s.theme {
                     NotchTheme::DarkBlack => 0,
                     NotchTheme::Glass => 1,
@@ -454,7 +540,7 @@ impl SettingsWindow {
             SettingsTab::Pages => {
                 draw_toggle(&mut hits, &mut y, "Open notch on click", "Require click instead of hover to expand", s.open_click, "open_click", 0);
                 draw_toggle(&mut hits, &mut y, "Clock & status ring", "Show time and live status ring in idle pill", s.show_clock, "clock_ring", 0);
-                draw_toggle(&mut hits, &mut y, "Page names on dot hover", "Show page title pill when hovering bottom dots", s.page_icons, "page_icons", 0);
+                draw_toggle(&mut hits, &mut y, "Page icons", "Show page icons when you hover the page dots", s.page_icons, "page_icons", 0);
                 draw_toggle(&mut hits, &mut y, "Fast animations", "Increase spring stiffness for snappier transitions", s.fast_animations, "fast_anim", 0);
                 surf.draw_text(
                     gfx,
@@ -487,8 +573,17 @@ impl SettingsWindow {
                         by,
                         bw,
                         34.0,
-                        8.0,
-                        if vis { Color::rgba(10, 132, 255, 0.16) } else { Color::rgba(255, 255, 255, 0.04) },
+                        10.0,
+                        if vis { Color::rgb(24, 27, 34) } else { Color::rgb(16, 17, 21) },
+                    );
+                    surf.stroke_round_rect(
+                        bx,
+                        by,
+                        bw,
+                        34.0,
+                        10.0,
+                        0.75,
+                        if vis { Color::rgba(10, 132, 255, 0.35) } else { card_border },
                     );
                     surf.draw_text(
                         gfx,
@@ -546,10 +641,11 @@ impl SettingsWindow {
                     (format!("World Clock 2: {} (click to cycle)", s.widget_city2), "city2"),
                     (format!("Countdown target: {} (click to cycle)", s.widget_event), "cd_event"),
                 ] {
-                    surf.fill_round_rect(cx, y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                    surf.draw_text(gfx, &lbl, cx + 12.0, y, cw - 24.0, 46.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
-                    hits.push(HitItem { x: cx, y, w: cw, h: 46.0, id, arg: 0 });
-                    y += 52.0;
+                    surf.fill_round_rect(cx, y, cw, 48.0, 12.0, card_graphite);
+                    surf.stroke_round_rect(cx, y, cw, 48.0, 12.0, 0.8, card_border);
+                    surf.draw_text(gfx, &lbl, cx + 13.0, y, cw - 26.0, 48.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+                    hits.push(HitItem { x: cx, y, w: cw, h: 48.0, id, arg: 0 });
+                    y += 54.0;
                 }
             }
             SettingsTab::AiShortcuts => {
@@ -561,14 +657,15 @@ impl SettingsWindow {
                     if s.ai_provider == AiProvider::OpenAiCompat { 1 } else { 0 },
                     "ai_prov",
                 );
-                surf.fill_round_rect(cx, y, cw, 56.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+                surf.fill_round_rect(cx, y, cw, 58.0, 12.0, card_graphite);
+                surf.stroke_round_rect(cx, y, cw, 58.0, 12.0, 0.8, card_border);
                 let key_lbl = if has_ai_key { "API key: Saved (DPAPI encrypted)" } else { "API key: Not connected — copy key & click Paste" };
-                surf.draw_text(gfx, key_lbl, cx + 12.0, y + 6.0, cw - 110.0, 22.0, 12.5, FontWeight::SemiBold, TextAlign::Left, if has_ai_key { Color::rgb(48, 199, 89) } else { Color::rgb(255, 214, 10) }, false);
+                surf.draw_text(gfx, key_lbl, cx + 13.0, y + 7.0, cw - 110.0, 22.0, 12.5, FontWeight::SemiBold, TextAlign::Left, if has_ai_key { Color::rgb(48, 199, 89) } else { Color::rgb(255, 214, 10) }, false);
                 let sub = if !self.key_status.is_empty() { &self.key_status } else { "Free Gemini key: aistudio.google.com" };
-                surf.draw_text(gfx, sub, cx + 12.0, y + 29.0, cw - 110.0, 18.0, 10.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
-                surf.fill_round_rect(cx + cw - 92.0, y + 13.0, 80.0, 30.0, 15.0, Color::rgb(10, 132, 255));
-                surf.draw_text(gfx, "Paste Key", cx + cw - 92.0, y + 13.0, 80.0, 30.0, 11.5, FontWeight::Bold, TextAlign::Center, Color::rgb(255, 255, 255), false);
-                hits.push(HitItem { x: cx + cw - 92.0, y: y + 13.0, w: 80.0, h: 30.0, id: "paste_key", arg: 0 });
+                surf.draw_text(gfx, sub, cx + 13.0, y + 30.0, cw - 110.0, 18.0, 10.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
+                surf.fill_round_rect(cx + cw - 92.0, y + 14.0, 80.0, 30.0, 15.0, Color::rgb(10, 132, 255));
+                surf.draw_text(gfx, "Paste Key", cx + cw - 92.0, y + 14.0, 80.0, 30.0, 11.5, FontWeight::Bold, TextAlign::Center, Color::rgb(255, 255, 255), false);
+                hits.push(HitItem { x: cx + cw - 92.0, y: y + 14.0, w: 80.0, h: 30.0, id: "paste_key", arg: 0 });
                 y += 64.0;
 
                 for (lbl, val, idx) in [
@@ -577,13 +674,15 @@ impl SettingsWindow {
                     ("Smart OCR shortcut", &s.hk_ocr, 2),
                     ("Quick note shortcut", &s.hk_note, 3),
                 ] {
-                    surf.fill_round_rect(cx, y, cw, 44.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                    surf.draw_text(gfx, lbl, cx + 12.0, y, 200.0, 44.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+                    surf.fill_round_rect(cx, y, cw, 46.0, 12.0, card_graphite);
+                    surf.stroke_round_rect(cx, y, cw, 46.0, 12.0, 0.8, card_border);
+                    surf.draw_text(gfx, lbl, cx + 13.0, y, 200.0, 46.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
                     let cap_txt = if self.capturing_hk == Some(idx) { "Press shortcut..." } else { val.as_str() };
-                    surf.fill_round_rect(cx + cw - 166.0, y + 8.0, 154.0, 28.0, 8.0, if self.capturing_hk == Some(idx) { Color::rgba(10, 132, 255, 0.35) } else { Color::rgba(255, 255, 255, 0.10) });
-                    surf.draw_text(gfx, cap_txt, cx + cw - 166.0, y + 8.0, 154.0, 28.0, 11.5, FontWeight::Medium, TextAlign::Center, Color::rgb(255, 255, 255), false);
-                    hits.push(HitItem { x: cx + cw - 166.0, y: y + 8.0, w: 154.0, h: 28.0, id: "hk", arg: idx });
-                    y += 50.0;
+                    surf.fill_round_rect(cx + cw - 166.0, y + 9.0, 154.0, 28.0, 9.0, if self.capturing_hk == Some(idx) { Color::rgba(10, 132, 255, 0.35) } else { pill_graphite });
+                    surf.stroke_round_rect(cx + cw - 166.0, y + 9.0, 154.0, 28.0, 9.0, 0.7, pill_border);
+                    surf.draw_text(gfx, cap_txt, cx + cw - 166.0, y + 9.0, 154.0, 28.0, 11.5, FontWeight::Medium, TextAlign::Center, Color::rgb(255, 255, 255), false);
+                    hits.push(HitItem { x: cx + cw - 166.0, y: y + 9.0, w: 154.0, h: 28.0, id: "hk", arg: idx });
+                    y += 52.0;
                 }
                 if let Some(err) = self.hk_errors.first() {
                     surf.draw_text(gfx, err, cx, y, cw, 20.0, 11.0, FontWeight::Regular, TextAlign::Left, Color::rgb(255, 69, 59), false);
@@ -593,14 +692,15 @@ impl SettingsWindow {
                 draw_toggle(&mut hits, &mut y, "Task reminders", "Alert in the notch when a scheduled task starts", s.todo_start, "todo_start", 0);
                 draw_pills(&mut hits, &mut y, "Snooze duration", &[("5m", 5), ("10m", 10), ("15m", 15)], s.snooze as usize, "snooze");
                 draw_toggle(&mut hits, &mut y, "Week starts on Monday", "Calendar grid starts on Monday", s.week_monday, "week_mon", 0);
-                surf.fill_round_rect(cx, y, cw, 56.0, 10.0, Color::rgba(255, 255, 255, 0.04));
+                surf.fill_round_rect(cx, y, cw, 58.0, 12.0, card_graphite);
+                surf.stroke_round_rect(cx, y, cw, 58.0, 12.0, 0.8, card_border);
                 let cal_lbl = if cal_connected { "Google Calendar: Connected (Free!)" } else { "Google Calendar: Copy iCal URL & click Paste" };
-                surf.draw_text(gfx, cal_lbl, cx + 12.0, y + 6.0, cw - 115.0, 22.0, 12.5, FontWeight::SemiBold, TextAlign::Left, if cal_connected { Color::rgb(48, 199, 89) } else { Color::rgb(255, 255, 255) }, false);
+                surf.draw_text(gfx, cal_lbl, cx + 13.0, y + 7.0, cw - 115.0, 22.0, 12.5, FontWeight::SemiBold, TextAlign::Left, if cal_connected { Color::rgb(48, 199, 89) } else { Color::rgb(255, 255, 255) }, false);
                 let sub = if !self.cal_status.is_empty() { &self.cal_status } else { "Events appear inside To-do & expanded Month Calendar" };
-                surf.draw_text(gfx, sub, cx + 12.0, y + 29.0, cw - 115.0, 18.0, 10.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
-                surf.fill_round_rect(cx + cw - 96.0, y + 13.0, 84.0, 30.0, 15.0, Color::rgb(48, 199, 89));
-                surf.draw_text(gfx, "Paste iCal", cx + cw - 96.0, y + 13.0, 84.0, 30.0, 11.5, FontWeight::Bold, TextAlign::Center, Color::rgb(8, 28, 12), false);
-                hits.push(HitItem { x: cx + cw - 96.0, y: y + 13.0, w: 84.0, h: 30.0, id: "paste_ical", arg: 0 });
+                surf.draw_text(gfx, sub, cx + 13.0, y + 30.0, cw - 115.0, 18.0, 10.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
+                surf.fill_round_rect(cx + cw - 96.0, y + 14.0, 84.0, 30.0, 15.0, Color::rgb(48, 199, 89));
+                surf.draw_text(gfx, "Paste iCal", cx + cw - 96.0, y + 14.0, 84.0, 30.0, 11.5, FontWeight::Bold, TextAlign::Center, Color::rgb(8, 28, 12), false);
+                hits.push(HitItem { x: cx + cw - 96.0, y: y + 14.0, w: 84.0, h: 30.0, id: "paste_ical", arg: 0 });
                 y += 64.0;
 
                 draw_toggle(&mut hits, &mut y, "Drop text to Notes", "Dropping selected text on Notes creates a note", s.notes_drop, "notes_drop", 0);
@@ -617,16 +717,18 @@ impl SettingsWindow {
             SettingsTab::PrayerShelf => {
                 draw_toggle(&mut hits, &mut y, "Show Prayer page", "Offline astronomical prayer schedule in notch", s.prayer, "prayer", 0);
                 draw_toggle(&mut hits, &mut y, "Pause media at prayer time", "Pause music automatically at prayer time", s.prayer_pause_media, "prayer_pause", 0);
-                surf.fill_round_rect(cx, y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                surf.draw_text(gfx, &format!("City: {} (click to cycle)", s.prayer_city), cx + 12.0, y, cw - 24.0, 46.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
-                hits.push(HitItem { x: cx, y, w: cw, h: 46.0, id: "prayer_city", arg: 0 });
-                y += 52.0;
+                surf.fill_round_rect(cx, y, cw, 48.0, 12.0, card_graphite);
+                surf.stroke_round_rect(cx, y, cw, 48.0, 12.0, 0.8, card_border);
+                surf.draw_text(gfx, &format!("City: {} (click to cycle)", s.prayer_city), cx + 13.0, y, cw - 26.0, 48.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+                hits.push(HitItem { x: cx, y, w: cw, h: 48.0, id: "prayer_city", arg: 0 });
+                y += 54.0;
 
                 let mname = PRAYER_METHODS.get(s.prayer_method).map(|m| m.name).unwrap_or("Kemenag RI");
-                surf.fill_round_rect(cx, y, cw, 46.0, 10.0, Color::rgba(255, 255, 255, 0.04));
-                surf.draw_text(gfx, &format!("Method: {} (click to cycle)", mname), cx + 12.0, y, cw - 24.0, 46.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
-                hits.push(HitItem { x: cx, y, w: cw, h: 46.0, id: "prayer_method", arg: 0 });
-                y += 54.0;
+                surf.fill_round_rect(cx, y, cw, 48.0, 12.0, card_graphite);
+                surf.stroke_round_rect(cx, y, cw, 48.0, 12.0, 0.8, card_border);
+                surf.draw_text(gfx, &format!("Method: {} (click to cycle)", mname), cx + 13.0, y, cw - 26.0, 48.0, 12.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+                hits.push(HitItem { x: cx, y, w: cw, h: 48.0, id: "prayer_method", arg: 0 });
+                y += 56.0;
 
                 draw_toggle(&mut hits, &mut y, "Clear Shelf on launch", "Start every session with an empty file shelf", s.shelf_clear, "shelf_clear", 0);
                 draw_toggle(&mut hits, &mut y, "Keep Clipboard history", "Save clipboard entries locally between restarts", s.clipboard_keep, "clip_keep", 0);
@@ -638,13 +740,15 @@ impl SettingsWindow {
                 draw_toggle(&mut hits, &mut y, "Battery & Wi-Fi popups", "Charger, low battery, and network pills", s.popup_battery, "pop_bat", 0);
                 draw_toggle(&mut hits, &mut y, "Bluetooth audio popup", "Show popup when headphones or earbuds connect", s.popup_bluetooth, "pop_bt", 0);
 
-                surf.fill_round_rect(cx, y + 6.0, cw, 118.0, 12.0, Color::rgba(10, 132, 255, 0.10));
+                surf.fill_round_rect(cx, y + 6.0, cw, 122.0, 13.0, card_graphite);
+                surf.stroke_round_rect(cx, y + 6.0, cw, 122.0, 13.0, 0.85, Color::rgba(140, 217, 255, 0.22));
                 surf.draw_text(gfx, &format!("DexNotch v{} — Open Source Living Notch", APP_VERSION), cx + 14.0, y + 14.0, cw - 28.0, 22.0, 14.0, FontWeight::Bold, TextAlign::Left, Color::rgb(140, 217, 255), false);
                 surf.draw_text(gfx, "Built in pure Rust + Direct2D/DirectComposition for Windows.\nEvery feature unlocked 100% free (MIT License) by DexLab.", cx + 14.0, y + 40.0, cw - 28.0, 38.0, 11.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.8), true);
                 for (bx_off, lbl, id) in [(14.0, "Feature Tour", "tour"), (130.0, "Data Folder", "data_dir"), (246.0, "GitHub Repo", "github")] {
-                    surf.fill_round_rect(cx + bx_off, y + 86.0, 106.0, 26.0, 13.0, Color::rgba(255, 255, 255, 0.12));
-                    surf.draw_text(gfx, lbl, cx + bx_off, y + 86.0, 106.0, 26.0, 11.5, FontWeight::SemiBold, TextAlign::Center, Color::rgb(255, 255, 255), false);
-                    hits.push(HitItem { x: cx + bx_off, y: y + 86.0, w: 106.0, h: 26.0, id, arg: 0 });
+                    surf.fill_round_rect(cx + bx_off, y + 88.0, 106.0, 26.0, 13.0, pill_graphite);
+                    surf.stroke_round_rect(cx + bx_off, y + 88.0, 106.0, 26.0, 13.0, 0.7, pill_border);
+                    surf.draw_text(gfx, lbl, cx + bx_off, y + 88.0, 106.0, 26.0, 11.5, FontWeight::SemiBold, TextAlign::Center, Color::rgb(255, 255, 255), false);
+                    hits.push(HitItem { x: cx + bx_off, y: y + 88.0, w: 106.0, h: 26.0, id, arg: 0 });
                 }
             }
         }
@@ -971,7 +1075,7 @@ unsafe extern "system" fn settings_wnd_proc(
         WM_MOUSEWHEEL if !ptr.is_null() => {
             let sw = &mut *ptr;
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
-            sw.scroll_y = (sw.scroll_y - (delta as f32 / 120.0) * 32.0).clamp(0.0, 200.0);
+            sw.scroll_y = (sw.scroll_y - (delta as f32 / 120.0) * 36.0).clamp(0.0, 280.0);
             let _ = PostMessageW(sw.main_hwnd, WM_APP + 53, WPARAM(1), LPARAM(0));
             LRESULT(0)
         }

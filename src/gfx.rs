@@ -471,6 +471,49 @@ impl GfxContext {
                 .ok()
         }
     }
+
+    pub fn measure_text_width(&self, text: &str, size: f32, weight: FontWeight) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        let Some(fmt) = self.text_format(size, weight, TextAlign::Left, true) else {
+            return text.chars().count() as f32 * size * 0.52;
+        };
+        let _ = unsafe { fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP) };
+        let Some(layout) = self.text_layout(text, &fmt, 4096.0, 200.0) else {
+            return text.chars().count() as f32 * size * 0.52;
+        };
+        let mut tm = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+        if unsafe { layout.GetMetrics(&mut tm) }.is_ok() {
+            tm.widthIncludingTrailingWhitespace.max(tm.width)
+        } else {
+            text.chars().count() as f32 * size * 0.52
+        }
+    }
+
+    pub fn measure_wrapped_height(
+        &self,
+        text: &str,
+        max_w: f32,
+        size: f32,
+        weight: FontWeight,
+    ) -> f32 {
+        if text.is_empty() {
+            return size * 1.3;
+        }
+        let Some(fmt) = self.text_format(size, weight, TextAlign::Center, true) else {
+            return size * 1.3;
+        };
+        let Some(layout) = self.text_layout(text, &fmt, max_w.max(16.0), 400.0) else {
+            return size * 1.3;
+        };
+        let mut tm = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+        if unsafe { layout.GetMetrics(&mut tm) }.is_ok() {
+            tm.height
+        } else {
+            size * 1.3
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1379,17 +1422,84 @@ impl WindowSurface {
         wrap: bool,
         strike: bool,
     ) {
+        self.draw_text_full(
+            gfx,
+            text,
+            x,
+            y,
+            w,
+            h,
+            size,
+            weight,
+            align,
+            color,
+            wrap,
+            strike,
+            !wrap,
+        );
+    }
+
+    pub fn draw_text_centered(
+        &self,
+        gfx: &GfxContext,
+        text: &str,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        size: f32,
+        weight: FontWeight,
+        align: TextAlign,
+        color: Color,
+        wrap: bool,
+    ) {
+        self.draw_text_full(
+            gfx,
+            text,
+            x,
+            y,
+            w,
+            h,
+            size,
+            weight,
+            align,
+            color,
+            wrap,
+            false,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_full(
+        &self,
+        gfx: &GfxContext,
+        text: &str,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        size: f32,
+        weight: FontWeight,
+        align: TextAlign,
+        color: Color,
+        wrap: bool,
+        strike: bool,
+        center_v: bool,
+    ) {
         if text.is_empty() || w <= 1.0 || h <= 1.0 || color.a <= 0.001 {
             return;
         }
         let Some(fmt) = gfx.text_format(size, weight, align, wrap) else {
             return;
         };
-        if !wrap {
-            let _ = unsafe { fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER) };
-        } else {
-            let _ = unsafe { fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR) };
-        }
+        let _ = unsafe {
+            fmt.SetParagraphAlignment(if center_v {
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+            } else {
+                DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+            })
+        };
         let Some(layout) = gfx.text_layout(text, &fmt, w, h) else {
             return;
         };
@@ -1409,7 +1519,7 @@ impl WindowSurface {
             unsafe {
                 let mut opts =
                     windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
-                if !wrap {
+                if !wrap || center_v {
                     opts |= windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP;
                 }
                 self.dc.DrawTextLayout(
@@ -1751,9 +1861,10 @@ impl WindowSurface {
     }
 }
 
-/// Extracts a vibrant ambient glow color from encoded album artwork bytes (defaults to Nusa sapphire).
+/// Extracts a rich, dark-compatible ambient glow color from album artwork bytes.
+/// Monochrome / desaturated covers fall back to deep obsidian sapphire so they never wash into grey fog.
 pub fn extract_album_glow(gfx: &GfxContext, bytes: &[u8]) -> Color {
-    let fallback = Color::rgb(42, 92, 210);
+    let fallback = Color::rgb(28, 58, 138);
     if bytes.is_empty() {
         return fallback;
     }
@@ -1806,40 +1917,52 @@ pub fn extract_album_glow(gfx: &GfxContext, bytes: &[u8]) -> Color {
         let r = (px[2] as f32 / a).clamp(0.0, 255.0);
         let max_c = r.max(g).max(b);
         let min_c = r.min(g).min(b);
-        if max_c < 34.0 || min_c > 235.0 {
+        if max_c < 30.0 || min_c > 236.0 {
             continue;
         }
         let sat = (max_c - min_c) / max_c.max(1.0);
+        if sat < 0.14 {
+            continue;
+        }
         let lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
-        let lum_score = 1.0 - (lum - 0.52).abs() * 1.3;
-        let weight = (0.15 + sat * sat * 2.8) * lum_score.max(0.15);
+        let lum_score = 1.0 - (lum - 0.50).abs() * 1.25;
+        let weight = sat.powi(3) * 8.0 * lum_score.max(0.18);
         wr += r * weight;
         wg += g * weight;
         wb += b * weight;
         wsum += weight;
     }
 
-    if wsum <= 0.05 {
+    if wsum <= 0.04 {
         return fallback;
     }
     let mut r = (wr / wsum) / 255.0;
     let mut g = (wg / wsum) / 255.0;
     let mut b = (wb / wsum) / 255.0;
-    // Boost vividness slightly and cap peak luminance so white lyrics stay sharp
     let max_c = r.max(g).max(b).max(0.001);
     let min_c = r.min(g).min(b);
-    let mid = (max_c + min_c) * 0.5;
-    if (max_c - min_c) > 0.06 {
-        let boost = 1.25_f32;
-        r = (mid + (r - mid) * boost).clamp(0.0, 1.0);
-        g = (mid + (g - mid) * boost).clamp(0.0, 1.0);
-        b = (mid + (b - mid) * boost).clamp(0.0, 1.0);
+    let sat = (max_c - min_c) / max_c;
+    if sat < 0.16 {
+        return fallback;
     }
-    let scale = (0.78 / r.max(g).max(b).max(0.35)).min(1.35);
+    // Rich vividness + controlled peak luminance so dark notch & white lyrics stay razor sharp
+    let mid = (max_c + min_c) * 0.5;
+    let boost = 1.42_f32;
+    r = (mid + (r - mid) * boost).clamp(0.0, 1.0);
+    g = (mid + (g - mid) * boost).clamp(0.0, 1.0);
+    b = (mid + (b - mid) * boost).clamp(0.0, 1.0);
+    let peak = r.max(g).max(b).max(0.05);
+    let scale = if peak > 0.56 {
+        0.56 / peak
+    } else if peak < 0.28 {
+        (0.32 / peak).min(1.4)
+    } else {
+        1.0
+    };
     Color {
-        r: (r * scale).clamp(0.08, 0.92),
-        g: (g * scale).clamp(0.08, 0.92),
-        b: (b * scale).clamp(0.12, 0.96),
+        r: (r * scale).clamp(0.04, 0.58),
+        g: (g * scale).clamp(0.04, 0.58),
+        b: (b * scale).clamp(0.06, 0.64),
         a: 1.0,
     }
 }
@@ -1858,3 +1981,75 @@ pub fn client_rect(hwnd: HWND) -> RECT {
 
 #[allow(dead_code)]
 fn _unused(_s: D2D_SIZE_U) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_2x2_bmp(rgb: [u8; 3]) -> Vec<u8> {
+        // 54-byte BITMAPFILEHEADER + BITMAPINFOHEADER + 2 rows of 2x 24bpp pixels padded to 8 bytes each
+        let mut b = Vec::with_capacity(70);
+        b.extend_from_slice(b"BM");
+        b.extend_from_slice(&70u32.to_le_bytes()); // file size
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(&54u32.to_le_bytes()); // pixel offset
+        b.extend_from_slice(&40u32.to_le_bytes()); // DIB header size
+        b.extend_from_slice(&2i32.to_le_bytes()); // w
+        b.extend_from_slice(&2i32.to_le_bytes()); // h
+        b.extend_from_slice(&1u16.to_le_bytes()); // planes
+        b.extend_from_slice(&24u16.to_le_bytes()); // bpp
+        b.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+        b.extend_from_slice(&16u32.to_le_bytes()); // image size
+        b.extend_from_slice(&2835i32.to_le_bytes());
+        b.extend_from_slice(&2835i32.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        for _row in 0..2 {
+            for _col in 0..2 {
+                b.push(rgb[2]);
+                b.push(rgb[1]);
+                b.push(rgb[0]);
+            }
+            b.extend_from_slice(&[0, 0]);
+        }
+        b
+    }
+
+    #[test]
+    fn monochrome_cover_uses_deep_indigo_not_grey_fog() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            );
+        }
+        let gfx = GfxContext::new().expect("GfxContext");
+        let gray_bmp = make_2x2_bmp([185, 185, 185]);
+        let col = extract_album_glow(&gfx, &gray_bmp);
+        assert!(col.b > col.r + 0.15, "expected deep indigo fallback, got {:?}", (col.r, col.g, col.b));
+        assert!(col.r < 0.25 && col.g < 0.35);
+
+        let vibrant_bmp = make_2x2_bmp([220, 40, 60]);
+        let vcol = extract_album_glow(&gfx, &vibrant_bmp);
+        assert!(vcol.r > vcol.b, "expected warm red extract, got {:?}", (vcol.r, vcol.g, vcol.b));
+        assert!(vcol.r <= 0.60, "expected capped luminance, got {}", vcol.r);
+    }
+
+    #[test]
+    fn measure_text_width_grows_with_longer_lyrics() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            );
+        }
+        let gfx = GfxContext::new().expect("GfxContext");
+        let short_w = gfx.measure_text_width("Hello", 16.4, FontWeight::Bold);
+        let long_w = gfx.measure_text_width(
+            "You in those little high-waisted shorts, oh",
+            16.4,
+            FontWeight::Bold,
+        );
+        assert!(long_w > short_w * 3.0 && long_w > 240.0, "short={} long={}", short_w, long_w);
+    }
+}

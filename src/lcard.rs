@@ -76,7 +76,7 @@ impl LyricCard {
                 s.setup_glass_backdrop(gfx);
             }
 
-            let base_glow = Color::rgb(42, 92, 210);
+            let base_glow = Color::rgb(28, 58, 138);
             Some(Self {
                 hwnd,
                 surface,
@@ -205,19 +205,19 @@ impl LyricCard {
         surf.begin_draw();
 
         // Dark translucent base + Nusa album-art ambient glow rising from bottom
-        surf.fill_round_rect(0.0, 0.0, w, h, 24.0, Color::rgba(8, 10, 16, 0.88));
+        surf.fill_round_rect(0.0, 0.0, w, h, 24.0, Color::rgba(7, 9, 14, 0.93));
         if surf.push_round_clip(gfx, 0.0, 0.0, w, h, 24.0) {
             let glow_stops = [
                 GradStop { pos: 0.0, color: self.glow_cur.with_alpha(0.0) },
-                GradStop { pos: 0.35, color: self.glow_cur.with_alpha(0.12) },
-                GradStop { pos: 0.70, color: self.glow_cur.with_alpha(0.28) },
-                GradStop { pos: 1.0, color: self.glow_cur.with_alpha(0.48) },
+                GradStop { pos: 0.35, color: self.glow_cur.with_alpha(0.08) },
+                GradStop { pos: 0.72, color: self.glow_cur.with_alpha(0.20) },
+                GradStop { pos: 1.0, color: self.glow_cur.with_alpha(0.36) },
             ];
-            surf.fill_round_rect_grad(0.0, h * 0.38, w, h * 0.62, 0.0, 0.0, h * 0.38, 0.0, h, &glow_stops);
+            surf.fill_round_rect_grad(0.0, h * 0.40, w, h * 0.60, 0.0, 0.0, h * 0.40, 0.0, h, &glow_stops);
 
             let art_bloom = [
-                GradStop { pos: 0.0, color: self.glow_cur.with_alpha(0.32) },
-                GradStop { pos: 0.55, color: self.glow_cur.with_alpha(0.09) },
+                GradStop { pos: 0.0, color: self.glow_cur.with_alpha(0.26) },
+                GradStop { pos: 0.55, color: self.glow_cur.with_alpha(0.07) },
                 GradStop { pos: 1.0, color: self.glow_cur.with_alpha(0.0) },
             ];
             surf.fill_radial_ellipse(44.0, 44.0, 74.0, 56.0, &art_bloom);
@@ -320,42 +320,43 @@ impl LyricCard {
                     false,
                 );
             } else {
-                // Soft active spotlight aura behind center line
-                let spot = [
-                    GradStop { pos: 0.0, color: self.glow_cur.with_alpha(0.24) },
-                    GradStop { pos: 0.65, color: self.glow_cur.with_alpha(0.06) },
-                    GradStop { pos: 1.0, color: self.glow_cur.with_alpha(0.0) },
-                ];
-                surf.fill_radial_ellipse(w * 0.5, 146.0, 175.0, 28.0, &spot);
-
                 let cur = self.scroll_spring.val;
                 let step_y = 33.0_f32;
-                let center_y = 146.0_f32;
+                let center_y = 148.0_f32;
                 let lo = (cur.floor() as isize - 3).max(0) as usize;
                 let hi = ((cur.ceil() as isize + 3).max(0) as usize).min(self.lines.len().saturating_sub(1));
+                let cur_idx = (cur.round() as isize).clamp(0, self.lines.len().saturating_sub(1) as isize) as usize;
+                let cur_h = gfx.measure_wrapped_height(&self.lines[cur_idx], w - 42.0, 17.0, FontWeight::Bold);
+                let wrap_pad = ((cur_h - 24.0) * 0.45).clamp(0.0, 14.0);
 
                 for i in lo..=hi {
-                    let off = (i as f32 - cur) * step_y;
+                    let diff = i as f32 - cur;
+                    let push = if diff.abs() > 0.15 {
+                        diff.signum() * wrap_pad * (diff.abs().min(1.0))
+                    } else {
+                        0.0
+                    };
+                    let off = diff * step_y + push;
                     let cy = center_y + off;
-                    let edge = ((cy - 82.0) / 22.0).min(((h - 8.0) - cy) / 22.0).clamp(0.0, 1.0);
+                    let edge = ((cy - 84.0) / 20.0).min(((h - 8.0) - cy) / 20.0).clamp(0.0, 1.0);
                     if edge <= 0.01 {
                         continue;
                     }
-                    let near = (1.0 - (off / step_y).abs()).clamp(0.0, 1.0);
+                    let near = (1.0 - (diff.abs())).clamp(0.0, 1.0);
                     let font_sz = 13.0 + 4.0 * near;
                     let alpha = (0.28 + 0.72 * near) * edge;
-                    surf.draw_text(
+                    surf.draw_text_centered(
                         gfx,
                         &self.lines[i],
-                        18.0,
-                        cy - 22.0,
-                        w - 36.0,
-                        44.0,
+                        21.0,
+                        cy - 26.0,
+                        w - 42.0,
+                        52.0,
                         font_sz,
                         FontWeight::Bold,
                         TextAlign::Center,
                         Color::rgba(255, 255, 255, alpha),
-                        near > 0.6,
+                        true,
                     );
                 }
             }

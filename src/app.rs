@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW,
     CS_VREDRAW, GWLP_USERDATA, HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, SWP_NOACTIVATE, SW_HIDE,
     SW_SHOWNOACTIVATE, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_COMMAND, WM_DESTROY, WM_HOTKEY,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
     WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -219,6 +219,7 @@ pub struct DexNotchApp {
     closed_lyr_prev: String,
     closed_lyr_curr: String,
     closed_lyr_roll: f32,
+    active_split_lyr_line: String,
 
     // In-capsule 1:1 Note Editor state
     note_edit: Option<ActiveNoteEdit>,
@@ -228,6 +229,9 @@ pub struct DexNotchApp {
     pub expanded: bool,
     pub pinned_open: bool,
     pub active_page: PageId,
+    prev_regular_page: PageId,
+    dots_hover: bool,
+    dots_hover_t: SpringVal,
     pub shelf_tab: usize,
     pub music_lyrics_split: bool,
     pub water_chart_mode: bool,
@@ -251,6 +255,7 @@ pub struct DexNotchApp {
     hover_open_since: Option<Instant>,
     hover_leave_since: Option<Instant>,
     cursor_dp: (f32, f32),
+    last_screen_pt: (i32, i32),
     prev_lbtn_down: bool,
     last_rgn_key: (i32, i32, i32, i32, i32, i32),
     hits: Vec<HitZone>,
@@ -413,18 +418,22 @@ impl DexNotchApp {
                 hud,
                 art_bmp: None,
                 art_hash: 0,
-                art_glow_cur: Color::rgb(42, 92, 210),
-                art_glow_target: Color::rgb(42, 92, 210),
+                art_glow_cur: Color::rgb(28, 58, 138),
+                art_glow_target: Color::rgb(28, 58, 138),
                 lyr_spring: SpringVal::new(0.0),
                 closed_lyr_idx: None,
                 closed_lyr_prev: String::new(),
                 closed_lyr_curr: String::new(),
                 closed_lyr_roll: 1.0,
+                active_split_lyr_line: String::new(),
                 note_edit: None,
                 note_ai: Arc::new(Mutex::new(NoteAiAsync::default())),
                 expanded: false,
                 pinned_open: false,
                 active_page,
+                prev_regular_page: if active_page != PageId::Ask { active_page } else { PageId::Player },
+                dots_hover: false,
+                dots_hover_t: SpringVal::new(0.0),
                 shelf_tab: 0,
                 music_lyrics_split: false,
                 water_chart_mode: false,
@@ -447,6 +456,7 @@ impl DexNotchApp {
                 hover_open_since: None,
                 hover_leave_since: None,
                 cursor_dp: (0.0, 0.0),
+                last_screen_pt: (-1, -1),
                 prev_lbtn_down: false,
                 last_rgn_key: (0, 0, 0, 0, 0, 0),
                 hits: Vec::new(),
@@ -537,30 +547,43 @@ impl DexNotchApp {
             if sel_active || ocr_active {
                 return (460.0, 210.0, 1.0, 1.0);
             }
+            let dots_h = if self.settings.page_icons && self.dots_hover { 28.0 } else { 0.0 };
             return match self.active_page {
                 PageId::Ask => {
                     if self.ask_translate_mode {
                         (560.0, 268.0, 1.0, 1.0)
                     } else {
-                        let has_conv = self
+                        let (has_conv, has_key) = self
                             .ask
                             .lock()
-                            .map(|a| {
+                            .map(|a| (
                                 !a.answer.is_empty()
                                     || a.error.is_some()
-                                    || !a.todos.is_empty()
-                                    || !a.has_key
-                            })
-                            .unwrap_or(false);
-                        let h = if has_conv { 236.0 } else { 52.0 };
+                                    || !a.todos.is_empty(),
+                                a.has_key,
+                            ))
+                            .unwrap_or((false, false));
+                        let h = if has_conv {
+                            236.0
+                        } else if !has_key {
+                            132.0
+                        } else {
+                            64.0
+                        };
                         (460.0, h, 1.0, 1.0)
                     }
                 }
                 PageId::Player if self.music_lyrics_split && self.settings.lyrics => {
-                    (520.0, 172.0, floating, floating)
+                    let lyr_w = if !self.active_split_lyr_line.is_empty() {
+                        self.gfx.measure_text_width(&self.active_split_lyr_line, 16.4, FontWeight::Bold)
+                    } else {
+                        0.0
+                    };
+                    let dyn_w = (264.0 + lyr_w + 34.0).clamp(520.0, 688.0);
+                    (dyn_w, 172.0 + dots_h, floating, floating)
                 }
-                PageId::Todo if self.cal_open => (644.0, 199.0, floating, floating),
-                _ => (396.0, 172.0, floating, floating),
+                PageId::Todo if self.cal_open => (644.0, 199.0 + dots_h, floating, floating),
+                _ => (396.0, 172.0 + dots_h, floating, floating),
             };
         }
 
@@ -584,7 +607,9 @@ impl DexNotchApp {
         let media = self.media.lock().map(|m| m.clone()).unwrap_or_default();
         if media.active && !self.settings.minimal {
             if self.settings.lyrics && media.playing && !self.closed_lyr_curr.is_empty() {
-                return (360.0, 32.0, floating, floating);
+                let lw = self.gfx.measure_text_width(&self.closed_lyr_curr, 12.0, FontWeight::SemiBold);
+                let pw = (lw + 92.0).clamp(320.0, 560.0);
+                return (pw, 32.0, floating, floating);
             }
             return (416.0, 32.0, floating, floating);
         }
@@ -679,6 +704,12 @@ impl DexNotchApp {
         let m2 = self.spring_h.step_kd(dt, kw, dw, fast);
         let m3 = self.spring_det.step_kd(dt, nusa_springs::DETACH.0, nusa_springs::DETACH.1, fast);
         let m4 = self.spring_cap.step_kd(dt, nusa_springs::ASK_CAPSULE.0, nusa_springs::ASK_CAPSULE.1, fast);
+        self.dots_hover_t.target = if self.expanded && self.dots_hover && self.settings.page_icons && !self.is_ask_overlay_active() {
+            1.0
+        } else {
+            0.0
+        };
+        let dots_moving = self.dots_hover_t.step_kd(dt, 210.0, 22.0, fast);
 
         let mut glow_moving = false;
 
@@ -703,6 +734,7 @@ impl DexNotchApp {
                     if let Some((idx, line_txt)) = cur {
                         self.lyr_spring.target = idx as f32;
                         let disp = if line_txt.trim().is_empty() { "♪" } else { line_txt.trim() };
+                        self.active_split_lyr_line = disp.to_string();
                         if self.closed_lyr_idx != Some(idx) {
                             if self.closed_lyr_curr != disp {
                                 self.closed_lyr_prev = self.closed_lyr_curr.clone();
@@ -719,6 +751,7 @@ impl DexNotchApp {
                         self.closed_lyr_idx = None;
                         self.closed_lyr_curr.clear();
                         self.closed_lyr_prev.clear();
+                        self.active_split_lyr_line.clear();
                     }
 
                     if let Some(lc) = self.lyric_card.as_mut() {
@@ -740,10 +773,20 @@ impl DexNotchApp {
                 self.closed_lyr_idx = None;
                 self.closed_lyr_curr.clear();
                 self.closed_lyr_prev.clear();
+                self.active_split_lyr_line.clear();
+                if let Some(lc) = self.lyric_card.as_mut() {
+                    if lc.visible {
+                        lc.update_synced(&self.gfx, "", "", 0, &[], &[], None);
+                    }
+                }
+            }
+        } else if let Some(lc) = self.lyric_card.as_mut() {
+            if lc.visible {
+                lc.update_synced(&self.gfx, "", "", 0, &[], &[], None);
             }
         }
 
-        let mut lyr_moving = self.lyr_spring.step_kd(dt, 120.0, 18.0, false);
+        let mut lyr_moving = self.lyr_spring.step_kd(dt, 120.0, 18.0, false) || dots_moving;
         if self.closed_lyr_roll < 1.0 {
             self.closed_lyr_roll = (self.closed_lyr_roll + dt / 0.40).min(1.0);
             lyr_moving = true;
@@ -760,7 +803,7 @@ impl DexNotchApp {
                 self.art_glow_target = if m.active {
                     extract_album_glow(&self.gfx, &m.art_bytes)
                 } else {
-                    Color::rgb(42, 92, 210)
+                    Color::rgb(28, 58, 138)
                 };
             }
         }
@@ -912,16 +955,27 @@ impl DexNotchApp {
         }
         let sc = self.scale();
         let cx = CANVAS_MAX_W as f32 * 0.5;
-        let lx = (pt.x - wrc.left) as f32;
-        let ly = (pt.y - wrc.top) as f32;
-        let dx = cx + (lx - cx) / sc;
-        let dy = ly / sc;
-        self.cursor_dp = (dx, dy);
+        if self.last_screen_pt != (pt.x, pt.y) {
+            let moved = self.last_screen_pt != (-1, -1);
+            self.last_screen_pt = (pt.x, pt.y);
+            if moved {
+                let lx = (pt.x - wrc.left) as f32;
+                let ly = (pt.y - wrc.top) as f32;
+                self.cursor_dp = (cx + (lx - cx) / sc, ly / sc);
+            }
+        }
+        let (dx, dy) = self.cursor_dp;
 
         let det = self.spring_det.val;
         let cap = self.spring_cap.val;
         let y0 = det * 10.0;
         let m = notch_metrics(cx, y0, self.spring_w.val, self.spring_h.val, det, cap);
+        self.dots_hover = self.expanded
+            && self.settings.page_icons
+            && !self.is_ask_overlay_active()
+            && (dx - cx).abs() <= 165.0
+            && dy >= m.y + m.h - if self.dots_hover { 46.0 } else { 22.0 }
+            && dy <= m.y + m.h + 8.0;
         let inside = rect_contains(
             m.x - m.ear - 6.0,
             (m.y - 4.0).max(0.0),
@@ -1342,9 +1396,9 @@ impl DexNotchApp {
             // Album-art ambient glow along the lower 88% of minimized notch (`drawPill` / `pamb`)
             let pill_glow = [
                 GradStop { pos: 0.0, color: self.art_glow_cur.with_alpha(0.0) },
-                GradStop { pos: 0.45, color: self.art_glow_cur.with_alpha(0.18) },
-                GradStop { pos: 0.80, color: self.art_glow_cur.with_alpha(0.46) },
-                GradStop { pos: 1.0, color: self.art_glow_cur.with_alpha(0.76) },
+                GradStop { pos: 0.45, color: self.art_glow_cur.with_alpha(0.14) },
+                GradStop { pos: 0.80, color: self.art_glow_cur.with_alpha(0.32) },
+                GradStop { pos: 1.0, color: self.art_glow_cur.with_alpha(0.52) },
             ];
             let gy0 = py + ph * 0.12;
             let gh = ph * 0.88;
@@ -1376,17 +1430,17 @@ impl DexNotchApp {
 
             if self.settings.lyrics && media.playing && !self.closed_lyr_curr.is_empty() {
                 // Minimized Nusa synced-lyrics pill (`assets_new14.js` `drawPill`: outgoing rolls up, incoming rises cleanly)
-                let lyr_a = smoothstep(210.0, 310.0, pw);
+                let lyr_a = smoothstep(200.0, 290.0, pw);
                 let tx = ax + art_s + 8.0;
                 let tw = (pw - (art_s + 46.0)).max(10.0);
                 if lyr_a > 0.02 && tw > 24.0 && self.surface.push_round_clip(&self.gfx, tx, py, tw, ph, 4.0) {
                     let q = smoothstep(0.0, 1.0, self.closed_lyr_roll);
                     if q < 0.99 && !self.closed_lyr_prev.is_empty() {
-                        self.surface.draw_text(
+                        self.surface.draw_text_centered(
                             &self.gfx,
                             &self.closed_lyr_prev,
                             tx,
-                            py - 9.5 * q,
+                            py - 10.0 * q,
                             tw,
                             ph,
                             12.0,
@@ -1396,11 +1450,11 @@ impl DexNotchApp {
                             false,
                         );
                     }
-                    self.surface.draw_text(
+                    self.surface.draw_text_centered(
                         &self.gfx,
                         &self.closed_lyr_curr,
                         tx,
-                        py + 9.5 * (1.0 - q),
+                        py + 10.0 * (1.0 - q),
                         tw,
                         ph,
                         12.0,
@@ -1683,17 +1737,28 @@ impl DexNotchApp {
             lyric_card_open: lyric_open,
             anim_time,
             cursor_dp: self.cursor_dp,
+            dots_hover_t: self.dots_hover_t.val,
         };
 
         let (tw, th, _, _) = self.target_notch_spec();
+        let draw_w = if self.active_page == PageId::Player && self.music_lyrics_split && self.settings.lyrics {
+            m.w.max(520.0)
+        } else {
+            tw
+        };
+        let draw_h = if self.is_ask_overlay_active() {
+            th
+        } else {
+            m.h.max(172.0)
+        };
         let mut page_hits = Vec::new();
         draw_expanded_page(
             &rctx,
             self.active_page,
             cx,
             m.y,
-            tw,
-            th,
+            draw_w,
+            draw_h,
             &mut page_hits,
         );
 
@@ -1701,10 +1766,10 @@ impl DexNotchApp {
         if !self.is_ask_overlay_active() {
             draw_notch_chrome_nav(
                 &rctx,
-                cx - tw * 0.5,
-                tw,
+                cx - draw_w * 0.5,
+                draw_w,
                 m.y,
-                th,
+                draw_h,
                 &pages,
                 self.active_page,
                 &mut page_hits,
@@ -1719,14 +1784,21 @@ impl DexNotchApp {
         if pages.is_empty() {
             return;
         }
+        if self.active_page != PageId::Ask {
+            self.prev_regular_page = self.active_page;
+        }
         let pos = pages
             .iter()
             .position(|&p| p == self.active_page)
             .unwrap_or(0) as isize;
         let next = (pos + delta).rem_euclid(pages.len() as isize) as usize;
         self.active_page = pages[next];
+        if self.active_page != PageId::Ask {
+            self.prev_regular_page = self.active_page;
+        }
         self.pinned_open = true;
         self.ask_typing = self.active_page == PageId::Ask;
+        self.ask_translate_mode = false;
     }
 
     fn handle_click(&mut self, phys_x: f32, phys_y: f32) {
@@ -1751,9 +1823,16 @@ impl DexNotchApp {
         let Some(hit) = found else { return };
         match hit.action {
             PageAction::SwitchPage(p) => {
+                if self.active_page != PageId::Ask {
+                    self.prev_regular_page = self.active_page;
+                }
                 self.active_page = p;
+                if p != PageId::Ask {
+                    self.prev_regular_page = p;
+                }
                 self.pinned_open = true;
                 self.ask_typing = p == PageId::Ask;
+                self.ask_translate_mode = false;
                 if self.ask_typing {
                     unsafe {
                         let _ = SetForegroundWindow(self.hwnd);
@@ -1788,9 +1867,41 @@ impl DexNotchApp {
                 self.pinned_open = true;
             }
             PageAction::ToggleLyricCard => {
+                let (title, artist, pos, active, art_hash, art_bytes) = self
+                    .media
+                    .lock()
+                    .map(|m| (
+                        m.title.clone(),
+                        m.artist.clone(),
+                        m.estimated_pos_ms(),
+                        m.active,
+                        m.art_hash,
+                        m.art_bytes.clone(),
+                    ))
+                    .unwrap_or_default();
+                let lyr_snap = self.lyrics.lock().ok().map(|l| {
+                    let cur = l.current_line(pos, self.settings.lyrics_earlier).map(|(i, _)| i);
+                    (l.lines.clone(), cur)
+                });
                 if let Some(lc) = self.lyric_card.as_mut() {
                     let next = !lc.visible;
                     lc.toggle(next);
+                    if next {
+                        if active && !title.is_empty() {
+                            let (lines, cur_i) = lyr_snap.unwrap_or_default();
+                            lc.update_synced(
+                                &self.gfx,
+                                &title,
+                                &artist,
+                                art_hash,
+                                &art_bytes,
+                                &lines,
+                                cur_i,
+                            );
+                        } else {
+                            lc.update_synced(&self.gfx, "", "", 0, &[], &[], None);
+                        }
+                    }
                 }
             }
             PageAction::ClearNotifs => {
@@ -2094,6 +2205,25 @@ impl DexNotchApp {
                         set_clipboard_text(txt);
                     }
                 }
+            }
+            PageAction::AskBack => {
+                let pages = self.settings.visible_pages();
+                let target = if self.prev_regular_page != PageId::Ask
+                    && pages.contains(&self.prev_regular_page)
+                {
+                    self.prev_regular_page
+                } else {
+                    pages
+                        .iter()
+                        .copied()
+                        .find(|&p| p != PageId::Ask)
+                        .unwrap_or(PageId::Player)
+                };
+                self.active_page = target;
+                self.ask_typing = false;
+                self.ask_translate_mode = false;
+                self.pinned_open = true;
+                self.expanded = true;
             }
             PageAction::AskSaveAsNote => {
                 if let Ok(a) = self.ask.lock() {
@@ -2625,6 +2755,16 @@ unsafe extern "system" fn notch_wnd_proc(
             } else if wparam.0 == TIMER_SLOW {
                 app.on_slow_tick();
             }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let sc = app.scale();
+            let cx = CANVAS_MAX_W as f32 * 0.5;
+            app.cursor_dp = (cx + (x - cx) / sc, y / sc);
+            app.update_hover_state();
+            app.apply_region_and_draw(false);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {

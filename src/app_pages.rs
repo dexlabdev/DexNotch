@@ -83,6 +83,7 @@ pub enum PageAction {
     AskSwapTranslateLangs,
     AskCycleTargetLang,
     AskCopyAnswer,
+    AskBack,
     AskSaveAsNote,
     AskAddTodos,
     SelRun(SelAction),
@@ -166,6 +167,7 @@ pub struct PageRenderCtx<'a> {
     pub lyric_card_open: bool,
     pub anim_time: f32,
     pub cursor_dp: (f32, f32),
+    pub dots_hover_t: f32,
 }
 
 fn theme_card(ctx: &PageRenderCtx) -> Color {
@@ -362,7 +364,116 @@ fn draw_open_header(
     }
 }
 
-/// Draws Nusa's edge `<` and `>` page navigation chevrons + bottom pill indicator dots.
+pub fn page_accent_color(p: PageId) -> Color {
+    match p {
+        PageId::Player => Color::rgb(255, 84, 110),
+        PageId::Pomodoro => Color::rgb(255, 69, 59),
+        PageId::Water => Color::rgb(77, 173, 255),
+        PageId::Shelf => Color::rgb(255, 194, 71),
+        PageId::Todo => Color::rgb(48, 199, 89),
+        PageId::Notes => Color::rgb(255, 214, 10),
+        PageId::Widgets => Color::rgb(51, 199, 173),
+        PageId::Today => Color::rgb(10, 133, 255),
+        PageId::Ask => Color::rgb(140, 107, 255),
+        PageId::Prayer => Color::rgb(51, 199, 173),
+    }
+}
+
+fn draw_page_dot_icon(
+    surf: &WindowSurface,
+    gfx: &GfxContext,
+    p: PageId,
+    cx: f32,
+    cy: f32,
+    s: f32,
+    col: Color,
+) {
+    match p {
+        PageId::Player => {
+            // Double beam eighth note
+            surf.fill_ellipse(cx - 2.6 * s, cy + 2.8 * s, 2.0 * s, 1.5 * s, col);
+            surf.fill_ellipse(cx + 2.6 * s, cy + 2.1 * s, 2.0 * s, 1.5 * s, col);
+            surf.draw_line(cx - 1.0 * s, cy + 2.6 * s, cx - 1.0 * s, cy - 3.6 * s, 1.35 * s, col);
+            surf.draw_line(cx + 4.2 * s, cy + 1.9 * s, cx + 4.2 * s, cy - 4.4 * s, 1.35 * s, col);
+            surf.draw_line(cx - 1.0 * s, cy - 3.6 * s, cx + 4.2 * s, cy - 4.4 * s, 1.8 * s, col);
+        }
+        PageId::Pomodoro => {
+            surf.stroke_circle(cx, cy + 0.6 * s, 4.4 * s, 1.3 * s, col);
+            surf.draw_line(cx - 1.4 * s, cy - 4.9 * s, cx + 1.4 * s, cy - 4.9 * s, 1.4 * s, col);
+            surf.draw_line(cx, cy + 0.6 * s, cx, cy - 1.8 * s, 1.2 * s, col);
+            surf.draw_line(cx, cy + 0.6 * s, cx + 2.0 * s, cy + 1.8 * s, 1.2 * s, col);
+        }
+        PageId::Water => {
+            draw_water_drop(surf, gfx, cx, cy, 4.8 * s, col);
+        }
+        PageId::Shelf => {
+            surf.draw_polyline(
+                gfx,
+                &[
+                    (cx - 4.8 * s, cy + 0.6 * s),
+                    (cx - 4.8 * s, cy + 4.2 * s),
+                    (cx + 4.8 * s, cy + 4.2 * s),
+                    (cx + 4.8 * s, cy + 0.6 * s),
+                ],
+                1.3 * s,
+                col,
+                false,
+                true,
+            );
+            surf.draw_line(cx, cy - 4.2 * s, cx, cy + 1.6 * s, 1.3 * s, col);
+            surf.draw_polyline(
+                gfx,
+                &[
+                    (cx - 2.2 * s, cy - 0.5 * s),
+                    (cx, cy + 1.8 * s),
+                    (cx + 2.2 * s, cy - 0.5 * s),
+                ],
+                1.3 * s,
+                col,
+                false,
+                true,
+            );
+        }
+        PageId::Todo => {
+            surf.stroke_round_rect(cx - 4.6 * s, cy - 4.6 * s, 9.2 * s, 9.2 * s, 2.4 * s, 1.25 * s, col);
+            surf.draw_polyline(
+                gfx,
+                &[
+                    (cx - 2.3 * s, cy + 0.2 * s),
+                    (cx - 0.5 * s, cy + 2.2 * s),
+                    (cx + 2.8 * s, cy - 2.0 * s),
+                ],
+                1.35 * s,
+                col,
+                false,
+                true,
+            );
+        }
+        PageId::Notes => {
+            surf.draw_mini_note_icon(cx - 4.4 * s, cy - 5.0 * s, 8.8 * s, 10.0 * s, 2.0 * s, col);
+        }
+        PageId::Widgets => {
+            for (ox, oy) in [(-4.4, -4.4), (0.8, -4.4), (-4.4, 0.8), (0.8, 0.8)] {
+                surf.fill_round_rect(cx + ox * s, cy + oy * s, 3.6 * s, 3.6 * s, 1.0 * s, col);
+            }
+        }
+        PageId::Today => {
+            surf.stroke_round_rect(cx - 4.8 * s, cy - 4.2 * s, 9.6 * s, 8.8 * s, 2.2 * s, 1.2 * s, col);
+            surf.draw_line(cx - 4.6 * s, cy - 1.4 * s, cx + 4.6 * s, cy - 1.4 * s, 1.1 * s, col);
+            surf.fill_circle(cx, cy + 1.8 * s, 1.4 * s, col);
+        }
+        PageId::Ask => {
+            surf.draw_mascot_eyes(cx, cy, 4.4 * s, 0.52 * s, 1.0, 0.0, 0.0, 0.0);
+        }
+        PageId::Prayer => {
+            surf.fill_circle(cx - 0.4 * s, cy, 4.5 * s, col);
+            surf.fill_circle(cx + 1.6 * s, cy - 1.2 * s, 3.6 * s, Color::rgb(12, 14, 18));
+            surf.fill_circle(cx + 3.8 * s, cy - 2.6 * s, 1.1 * s, col);
+        }
+    }
+}
+
+/// Draws Nusa's edge `<` and `>` page navigation chevrons + morphing bottom dot-pill / dropped icon bar (`0x1400F8854`).
 pub fn draw_notch_chrome_nav(
     ctx: &PageRenderCtx,
     inner_x: f32,
@@ -374,7 +485,7 @@ pub fn draw_notch_chrome_nav(
     hits: &mut Vec<HitZone>,
 ) {
     if pages.len() > 1 {
-        let cy = oy + bh * 0.545; // ~94 on 172px
+        let cy = oy + bh.min(182.0) * 0.545;
         let lx = inner_x + 9.0;
         let rx = inner_x + inner_w - 9.0;
         let l_hov = (ctx.cursor_dp.0 - lx).abs() < 16.0 && (ctx.cursor_dp.1 - cy).abs() < 26.0;
@@ -414,65 +525,135 @@ pub fn draw_notch_chrome_nav(
         });
     }
 
-    // Bottom dot-pill pagination indicator (`height=3.6`, `active=15`, `inactive=3.6`, `gap=4.5`)
+    let t = if ctx.settings.page_icons {
+        ctx.dots_hover_t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let center_x = inner_x + inner_w * 0.5;
-    let dy = oy + bh - 8.8;
     let gap = 4.5;
-    let total_w: f32 = pages
+    let total_dots_w: f32 = pages
         .iter()
         .map(|&p| if p == active { 15.0 } else { 3.6 })
         .sum::<f32>()
         + gap * (pages.len().saturating_sub(1) as f32);
 
-    let mut dx = center_x - total_w * 0.5;
-    for &p in pages {
-        let is_cur = p == active;
-        let dw = if is_cur { 15.0 } else { 3.6 };
-        let hov = ctx.cursor_dp.0 >= dx - 3.0
-            && ctx.cursor_dp.0 <= dx + dw + 3.0
-            && (ctx.cursor_dp.1 - dy).abs() <= 10.0;
-        let alpha = if is_cur { 1.0 } else if hov { 0.85 } else { 0.45 };
-        ctx.surf.fill_round_rect(
-            dx,
-            dy - 1.8,
-            dw,
-            3.6,
-            1.8,
-            Color::rgba(255, 255, 255, alpha),
-        );
-        if hov && ctx.settings.page_icons {
-            let lbl = p.label();
-            let lw = (lbl.len() as f32 * 6.5 + 14.0).max(46.0);
+    let dot_alpha_mul = (1.0 - 1.6 * t).clamp(0.0, 1.0);
+    let dy_dots = oy + bh - 8.8 - 10.0 * t;
+
+    if dot_alpha_mul > 0.01 {
+        let mut dx = center_x - total_dots_w * 0.5;
+        for &p in pages {
+            let is_cur = p == active;
+            let dw = if is_cur { 15.0 } else { 3.6 };
+            let hov = ctx.cursor_dp.0 >= dx - 3.0
+                && ctx.cursor_dp.0 <= dx + dw + 3.0
+                && (ctx.cursor_dp.1 - dy_dots).abs() <= 10.0;
+            let alpha = (if is_cur { 1.0 } else if hov { 0.85 } else { 0.45 }) * dot_alpha_mul;
             ctx.surf.fill_round_rect(
-                dx + dw * 0.5 - lw * 0.5,
-                dy - 22.0,
-                lw,
-                16.0,
-                8.0,
-                Color::rgba(32, 34, 42, 0.94),
+                dx,
+                dy_dots - 1.8,
+                dw,
+                3.6,
+                1.8,
+                Color::rgba(255, 255, 255, alpha),
             );
-            ctx.surf.draw_text(
-                ctx.gfx,
-                lbl,
-                dx + dw * 0.5 - lw * 0.5,
-                dy - 22.0,
-                lw,
-                16.0,
-                9.5,
-                FontWeight::SemiBold,
-                TextAlign::Center,
-                Color::rgb(255, 255, 255),
-                false,
-            );
+            hits.push(HitZone {
+                x: dx - 2.5,
+                y: dy_dots - 10.0,
+                w: dw + 5.0,
+                h: 18.0,
+                action: PageAction::SwitchPage(p),
+            });
+            dx += dw + gap;
         }
-        hits.push(HitZone {
-            x: dx - 2.5,
-            y: dy - 10.0,
-            w: dw + 5.0,
-            h: 18.0,
-            action: PageAction::SwitchPage(p),
-        });
-        dx += dw + gap;
+    }
+
+    // 1:1 Real Nusa morphing dropped icon pill strip (`0x1400F8AA4..0x1400F9180`)
+    if t > 0.01 && !pages.is_empty() {
+        let n = pages.len() as f32;
+        let full_w = n * 28.0 + 16.0;
+        let bar_w = total_dots_w + (full_w - total_dots_w) * t;
+        let bar_h = 26.0 * t;
+        let bar_x = center_x - bar_w * 0.5;
+        let bar_cy = oy + bh - 17.5;
+        let bar_y = bar_cy - bar_h * 0.5;
+
+        ctx.surf.fill_round_rect(
+            bar_x,
+            bar_y,
+            bar_w,
+            bar_h,
+            bar_h * 0.5,
+            Color::rgba(255, 255, 255, 0.075 * t),
+        );
+        ctx.surf.stroke_round_rect(
+            bar_x,
+            bar_y,
+            bar_w,
+            bar_h,
+            bar_h * 0.5,
+            0.75,
+            Color::rgba(255, 255, 255, 0.14 * t),
+        );
+
+        let icons_w = n * 28.0;
+        let ix0 = center_x - icons_w * 0.5 + 14.0;
+        let mut hovered_tip: Option<(f32, &str, Color)> = None;
+        for (idx, &p) in pages.iter().enumerate() {
+            let ix = ix0 + idx as f32 * 28.0;
+            let is_cur = p == active;
+            let hov = (ctx.cursor_dp.0 - ix).abs() <= 14.0
+                && (ctx.cursor_dp.1 - bar_cy).abs() <= 20.0;
+            let col = page_accent_color(p);
+            if is_cur || hov {
+                ctx.surf.fill_circle(
+                    ix,
+                    bar_cy,
+                    10.5 * t,
+                    col.with_alpha((if hov { 0.30 } else { 0.18 }) * t),
+                );
+            }
+            let sc = (if hov { 1.18 } else if is_cur { 1.08 } else { 0.94 }) * t.clamp(0.4, 1.0);
+            let icon_col = if hov || is_cur {
+                col.with_alpha(0.98 * t)
+            } else {
+                col.with_alpha(0.76 * t)
+            };
+            draw_page_dot_icon(ctx.surf, ctx.gfx, p, ix, bar_cy, sc, icon_col);
+            if hov {
+                hovered_tip = Some((ix, p.label(), col));
+            }
+            hits.push(HitZone {
+                x: ix - 14.0,
+                y: bar_cy - 14.0,
+                w: 28.0,
+                h: 28.0,
+                action: PageAction::SwitchPage(p),
+            });
+        }
+        if let Some((hx, lbl, col)) = hovered_tip {
+            if t > 0.45 {
+                let lw = (ctx.gfx.measure_text_width(lbl, 9.5, FontWeight::SemiBold) + 14.0).max(46.0);
+                let tx = (hx - lw * 0.5).clamp(inner_x + 12.0, inner_x + inner_w - lw - 12.0);
+                let ty = bar_y - 20.0;
+                ctx.surf.fill_round_rect(tx, ty, lw, 16.0, 8.0, Color::rgba(22, 24, 30, 0.94 * t));
+                ctx.surf.stroke_round_rect(tx, ty, lw, 16.0, 8.0, 0.7, col.with_alpha(0.45 * t));
+                ctx.surf.draw_text(
+                    ctx.gfx,
+                    lbl,
+                    tx,
+                    ty,
+                    lw,
+                    16.0,
+                    9.5,
+                    FontWeight::SemiBold,
+                    TextAlign::Center,
+                    Color::rgba(255, 255, 255, t),
+                    false,
+                );
+            }
+        }
     }
 }
 
@@ -633,9 +814,9 @@ fn draw_player(
             // Subtle ambient album-art glow rising from bottom + behind album cover
             let glow_stops = [
                 GradStop { pos: 0.0, color: ctx.art_glow.with_alpha(0.0) },
-                GradStop { pos: 0.45, color: ctx.art_glow.with_alpha(0.10) },
-                GradStop { pos: 0.78, color: ctx.art_glow.with_alpha(0.24) },
-                GradStop { pos: 1.0, color: ctx.art_glow.with_alpha(0.42) },
+                GradStop { pos: 0.45, color: ctx.art_glow.with_alpha(0.07) },
+                GradStop { pos: 0.78, color: ctx.art_glow.with_alpha(0.17) },
+                GradStop { pos: 1.0, color: ctx.art_glow.with_alpha(0.32) },
             ];
             let gx = cx - bw * 0.5;
             let gy = oy + bh * 0.36;
@@ -653,8 +834,8 @@ fn draw_player(
                 &glow_stops,
             );
             let art_bloom = [
-                GradStop { pos: 0.0, color: ctx.art_glow.with_alpha(0.36) },
-                GradStop { pos: 0.55, color: ctx.art_glow.with_alpha(0.11) },
+                GradStop { pos: 0.0, color: ctx.art_glow.with_alpha(0.28) },
+                GradStop { pos: 0.55, color: ctx.art_glow.with_alpha(0.08) },
                 GradStop { pos: 1.0, color: ctx.art_glow.with_alpha(0.0) },
             ];
             ctx.surf.fill_radial_ellipse(ox + 77.0, oy + 53.0, 62.0, 50.0, &art_bloom);
@@ -799,16 +980,16 @@ fn draw_player(
         draw_speaker_icon(ctx.surf, ctx.gfx, ox + 366.0, cy);
         hits.push(HitZone { x: ox + 348.0, y: cy - 16.0, w: 36.0, h: 32.0, action: PageAction::MediaToggleMute });
     } else {
-        // Music + Split Lyrics (520x172 coordinate frame) with Nusa lyrLight ambient glow + smooth roll
-        let ox = cx - 260.0;
+        // Music + Split Lyrics (dynamically sized 520..688x172 coordinate frame) with tuned ambient glow
+        let ox = cx - bw * 0.5;
         let glow_stops = [
             GradStop { pos: 0.0, color: ctx.art_glow.with_alpha(0.0) },
-            GradStop { pos: 0.38, color: ctx.art_glow.with_alpha(0.11) },
-            GradStop { pos: 0.70, color: ctx.art_glow.with_alpha(0.38) },
-            GradStop { pos: 1.0, color: ctx.art_glow.with_alpha(0.84) },
+            GradStop { pos: 0.40, color: ctx.art_glow.with_alpha(0.08) },
+            GradStop { pos: 0.75, color: ctx.art_glow.with_alpha(0.22) },
+            GradStop { pos: 1.0, color: ctx.art_glow.with_alpha(0.44) },
         ];
-        let gy = oy + bh * 0.36;
-        let gh = bh * 0.64;
+        let gy = oy + bh * 0.38;
+        let gh = bh * 0.62;
         ctx.surf.fill_round_rect_grad(
             ox,
             gy,
@@ -822,8 +1003,8 @@ fn draw_player(
             &glow_stops,
         );
         let art_bloom = [
-            GradStop { pos: 0.0, color: ctx.art_glow.with_alpha(0.42) },
-            GradStop { pos: 0.55, color: ctx.art_glow.with_alpha(0.12) },
+            GradStop { pos: 0.0, color: ctx.art_glow.with_alpha(0.30) },
+            GradStop { pos: 0.55, color: ctx.art_glow.with_alpha(0.08) },
             GradStop { pos: 1.0, color: ctx.art_glow.with_alpha(0.0) },
         ];
         ctx.surf.fill_radial_ellipse(ox + 55.0, oy + 57.0, 74.0, 56.0, &art_bloom);
@@ -952,18 +1133,19 @@ fn draw_player(
         draw_double_skip_icon(ctx.surf, ctx.gfx, ox + 175.0, cy, true);
         hits.push(HitZone { x: ox + 159.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::MediaNext });
 
-        // Divider + right panel synced lyrics + floating lyric card popout button at (488, 27)
+        // Divider + right panel synced lyrics + floating lyric card popout button
         ctx.surf.draw_line(
-            ox + 252.0,
-            oy + 46.0,
-            ox + 252.0,
+            ox + 250.0,
+            oy + 44.0,
+            ox + 250.0,
             oy + 148.0,
             0.8,
             Color::rgba(255, 255, 255, 0.12),
         );
-        draw_popout_card_icon(ctx.surf, ox + 488.0, oy + 27.0, ctx.lyric_card_open);
+        let pop_x = ox + bw - 34.0;
+        draw_popout_card_icon(ctx.surf, pop_x, oy + 27.0, ctx.lyric_card_open);
         hits.push(HitZone {
-            x: ox + 474.0,
+            x: pop_x - 14.0,
             y: oy + 13.0,
             w: 28.0,
             h: 28.0,
@@ -971,9 +1153,9 @@ fn draw_player(
         });
 
         let lyr_x = ox + 264.0;
-        let lyr_w = 236.0;
-        let lyr_top = oy + 36.0;
-        let lyr_h = 124.0;
+        let lyr_w = (bw - 264.0 - 28.0).max(222.0);
+        let lyr_top = oy + 38.0;
+        let lyr_h = (bh - 56.0).max(106.0);
         if ctx.lyrics.loading {
             ctx.surf.draw_text(
                 ctx.gfx,
@@ -989,24 +1171,31 @@ fn draw_player(
                 false,
             );
         } else if !ctx.lyrics.lines.is_empty() {
-            if ctx.surf.push_round_clip(ctx.gfx, lyr_x - 6.0, lyr_top, lyr_w + 10.0, lyr_h, 6.0) {
-                // Soft glow behind active centered lyric row
-                let row_glow = [
-                    GradStop { pos: 0.0, color: ctx.art_glow.with_alpha(0.26) },
-                    GradStop { pos: 0.65, color: ctx.art_glow.with_alpha(0.06) },
-                    GradStop { pos: 1.0, color: ctx.art_glow.with_alpha(0.0) },
-                ];
-                ctx.surf.fill_radial_ellipse(lyr_x + lyr_w * 0.46, oy + 96.0, 125.0, 22.0, &row_glow);
-
+            if ctx.surf.push_round_clip(ctx.gfx, lyr_x - 4.0, lyr_top, lyr_w + 6.0, lyr_h, 6.0) {
                 let cur = ctx.lyr_scroll;
                 let step_y = 28.0_f32;
                 let center_y = oy + 96.0;
                 let lo = (cur.floor() as isize - 3).max(0) as usize;
                 let hi = ((cur.ceil() as isize + 3).max(0) as usize)
                     .min(ctx.lyrics.lines.len().saturating_sub(1));
+                let cur_idx = (cur.round() as isize)
+                    .clamp(0, ctx.lyrics.lines.len().saturating_sub(1) as isize) as usize;
+                let active_txt = if ctx.lyrics.lines[cur_idx].text.is_empty() {
+                    "♪"
+                } else {
+                    ctx.lyrics.lines[cur_idx].text.as_str()
+                };
+                let wrap_h = ctx.gfx.measure_wrapped_height(active_txt, lyr_w - 4.0, 16.2, FontWeight::Bold);
+                let wrap_pad = ((wrap_h - 22.0) * 0.46).clamp(0.0, 12.0);
 
                 for idx in lo..=hi {
-                    let off = (idx as f32 - cur) * step_y;
+                    let diff = idx as f32 - cur;
+                    let push = if diff.abs() > 0.15 {
+                        diff.signum() * wrap_pad * (diff.abs().min(1.0))
+                    } else {
+                        0.0
+                    };
+                    let off = diff * step_y + push;
                     let cy = center_y + off;
                     let edge = ((cy - lyr_top) / 18.0)
                         .min(((lyr_top + lyr_h) - cy) / 18.0)
@@ -1014,26 +1203,26 @@ fn draw_player(
                     if edge <= 0.01 {
                         continue;
                     }
-                    let near = (1.0 - (off / step_y).abs()).clamp(0.0, 1.0);
-                    let alpha = (0.26 + 0.74 * near) * edge;
+                    let near = (1.0 - diff.abs()).clamp(0.0, 1.0);
+                    let alpha = (0.28 + 0.72 * near) * edge;
                     let fsz = 13.0 + 3.2 * near;
                     let line_txt = if ctx.lyrics.lines[idx].text.is_empty() {
                         "♪"
                     } else {
                         ctx.lyrics.lines[idx].text.as_str()
                     };
-                    ctx.surf.draw_text(
+                    ctx.surf.draw_text_centered(
                         ctx.gfx,
                         line_txt,
                         lyr_x,
-                        cy - 14.0,
-                        lyr_w,
-                        28.0,
+                        cy - 20.0,
+                        lyr_w - 4.0,
+                        40.0,
                         fsz,
                         FontWeight::Bold,
                         TextAlign::Left,
                         Color::rgba(255, 255, 255, alpha),
-                        false,
+                        true,
                     );
                 }
                 ctx.surf.pop_clip();
@@ -1041,18 +1230,18 @@ fn draw_player(
         } else if !ctx.lyrics.plain.is_empty() {
             for (slot, line) in ctx.lyrics.plain.iter().take(5).enumerate() {
                 let ly = oy + 42.0 + slot as f32 * 22.0;
-                ctx.surf.draw_text(
+                ctx.surf.draw_text_centered(
                     ctx.gfx,
                     line,
                     lyr_x,
                     ly,
-                    lyr_w,
+                    lyr_w - 4.0,
                     22.0,
                     13.0,
                     FontWeight::SemiBold,
                     TextAlign::Left,
                     Color::rgba(255, 255, 255, if slot == 0 { 0.92 } else { 0.5 }),
-                    false,
+                    true,
                 );
             }
         } else {
@@ -2966,7 +3155,7 @@ fn draw_ask(
             "DexNotch is thinking…",
             ox + 50.0,
             input_y,
-            320.0,
+            286.0,
             24.0,
             14.0,
             FontWeight::Regular,
@@ -2980,7 +3169,7 @@ fn draw_ask(
             "Ask anything",
             ox + 50.0,
             input_y,
-            320.0,
+            286.0,
             24.0,
             14.0,
             FontWeight::Regular,
@@ -2994,7 +3183,7 @@ fn draw_ask(
         } else {
             ctx.ask_input.to_string()
         };
-        let preview_w = if ctx.fx_preview.is_some() { 240.0 } else { 324.0 };
+        let preview_w = if ctx.fx_preview.is_some() { 196.0 } else { 286.0 };
         ctx.surf.draw_text(
             ctx.gfx,
             &tx,
@@ -3012,7 +3201,7 @@ fn draw_ask(
             ctx.surf.draw_text(
                 ctx.gfx,
                 res,
-                ox + 286.0,
+                ox + 244.0,
                 input_y,
                 92.0,
                 24.0,
@@ -3027,52 +3216,74 @@ fn draw_ask(
     hits.push(HitZone {
         x: ox + 46.0,
         y: oy + 6.0,
-        w: 332.0,
+        w: 294.0,
         h: 36.0,
         action: PageAction::AskFocusInput,
     });
 
-    // Top-right `文A` button (396, 24) & Search/Send button (430, 24)
-    ctx.surf.fill_circle(ox + 396.0, oy + 24.0, 14.0, Color::rgba(255, 255, 255, 0.06));
-    ctx.surf.stroke_circle(ox + 396.0, oy + 24.0, 13.6, 0.8, Color::rgba(255, 255, 255, 0.22));
+    // Top-right `文A` (362, 24), Search (398, 24), and `< Back` (434, 24)
+    ctx.surf.fill_circle(ox + 362.0, oy + 24.0, 13.5, Color::rgba(255, 255, 255, 0.06));
+    ctx.surf.stroke_circle(ox + 362.0, oy + 24.0, 13.1, 0.8, Color::rgba(255, 255, 255, 0.22));
     ctx.surf.draw_text(
         ctx.gfx,
         "文A",
-        ox + 382.0,
+        ox + 348.0,
         oy + 12.0,
         28.0,
         24.0,
-        11.0,
+        10.8,
         FontWeight::SemiBold,
         TextAlign::Center,
         Color::rgba(255, 255, 255, 0.72),
         false,
     );
     hits.push(HitZone {
-        x: ox + 381.0,
+        x: ox + 347.0,
         y: oy + 9.0,
         w: 30.0,
         h: 30.0,
         action: PageAction::AskToggleTranslate,
     });
 
-    ctx.surf.fill_circle(ox + 430.0, oy + 24.0, 14.0, Color::rgba(255, 255, 255, 0.06));
-    ctx.surf.stroke_circle(ox + 430.0, oy + 24.0, 13.6, 0.8, Color::rgba(255, 255, 255, 0.22));
-    ctx.surf.stroke_circle(ox + 429.0, oy + 23.0, 4.6, 1.6, Color::rgba(255, 255, 255, 0.70));
+    ctx.surf.fill_circle(ox + 398.0, oy + 24.0, 13.5, Color::rgba(255, 255, 255, 0.06));
+    ctx.surf.stroke_circle(ox + 398.0, oy + 24.0, 13.1, 0.8, Color::rgba(255, 255, 255, 0.22));
+    ctx.surf.stroke_circle(ox + 397.0, oy + 23.0, 4.4, 1.5, Color::rgba(255, 255, 255, 0.75));
     ctx.surf.draw_line(
-        ox + 432.5,
-        oy + 26.5,
-        ox + 435.5,
-        oy + 29.5,
-        1.6,
-        Color::rgba(255, 255, 255, 0.70),
+        ox + 400.3,
+        oy + 26.3,
+        ox + 403.3,
+        oy + 29.3,
+        1.5,
+        Color::rgba(255, 255, 255, 0.75),
     );
     hits.push(HitZone {
-        x: ox + 415.0,
+        x: ox + 383.0,
         y: oy + 9.0,
         w: 30.0,
         h: 30.0,
         action: PageAction::AskSubmit,
+    });
+
+    ctx.surf.fill_circle(ox + 434.0, oy + 24.0, 13.5, Color::rgba(255, 255, 255, 0.08));
+    ctx.surf.stroke_circle(ox + 434.0, oy + 24.0, 13.1, 0.8, Color::rgba(255, 255, 255, 0.24));
+    ctx.surf.draw_polyline(
+        ctx.gfx,
+        &[
+            (ox + 436.2, oy + 19.6),
+            (ox + 431.4, oy + 24.0),
+            (ox + 436.2, oy + 28.4),
+        ],
+        1.6,
+        Color::rgba(255, 255, 255, 0.82),
+        false,
+        true,
+    );
+    hits.push(HitZone {
+        x: ox + 419.0,
+        y: oy + 9.0,
+        w: 30.0,
+        h: 30.0,
+        action: PageAction::AskBack,
     });
 
     // Divider line
@@ -3211,21 +3422,21 @@ fn draw_ask(
             ctx.gfx,
             "Connect Google Gemini (free key) or type quick math like '12 * 8 =' or '100 usd to idr ='.",
             ox + 26.0,
-            oy + 62.0,
-            310.0,
-            36.0,
+            oy + 60.0,
+            306.0,
+            34.0,
             11.5,
             FontWeight::Regular,
             TextAlign::Left,
             Color::rgba(255, 255, 255, 0.65),
             true,
         );
-        ctx.surf.fill_round_rect(ox + 344.0, oy + 66.0, 96.0, 26.0, 13.0, Color::rgb(10, 132, 255));
+        ctx.surf.fill_round_rect(ox + 344.0, oy + 64.0, 96.0, 26.0, 13.0, Color::rgb(10, 132, 255));
         ctx.surf.draw_text(
             ctx.gfx,
             "Paste key",
             ox + 344.0,
-            oy + 66.0,
+            oy + 64.0,
             96.0,
             26.0,
             11.0,
@@ -3234,7 +3445,24 @@ fn draw_ask(
             Color::rgb(255, 255, 255),
             false,
         );
-        hits.push(HitZone { x: ox + 344.0, y: oy + 66.0, w: 96.0, h: 26.0, action: PageAction::AskPasteKey });
+        hits.push(HitZone { x: ox + 344.0, y: oy + 64.0, w: 96.0, h: 26.0, action: PageAction::AskPasteKey });
+
+        ctx.surf.fill_round_rect(ox + 26.0, oy + 98.0, 74.0, 22.0, 11.0, Color::rgba(255, 255, 255, 0.10));
+        ctx.surf.stroke_round_rect(ox + 26.0, oy + 98.0, 74.0, 22.0, 11.0, 0.7, Color::rgba(255, 255, 255, 0.16));
+        ctx.surf.draw_text(
+            ctx.gfx,
+            "< Back",
+            ox + 26.0,
+            oy + 98.0,
+            74.0,
+            22.0,
+            10.5,
+            FontWeight::SemiBold,
+            TextAlign::Center,
+            Color::rgba(255, 255, 255, 0.84),
+            false,
+        );
+        hits.push(HitZone { x: ox + 26.0, y: oy + 98.0, w: 74.0, h: 22.0, action: PageAction::AskBack });
     }
 }
 
@@ -3262,7 +3490,22 @@ fn draw_translate(
         false,
     );
 
-    // Active blue `文A` pill + close `×`
+    // `< Back` button + active blue `文A` pill + close `×`
+    ctx.surf.fill_circle(ox + 462.0, oy + 24.0, 12.0, Color::rgba(255, 255, 255, 0.08));
+    ctx.surf.draw_polyline(
+        ctx.gfx,
+        &[
+            (ox + 464.0, oy + 19.6),
+            (ox + 459.4, oy + 24.0),
+            (ox + 464.0, oy + 28.4),
+        ],
+        1.6,
+        Color::rgba(255, 255, 255, 0.82),
+        false,
+        true,
+    );
+    hits.push(HitZone { x: ox + 449.0, y: oy + 11.0, w: 26.0, h: 26.0, action: PageAction::AskBack });
+
     ctx.surf.fill_circle(ox + 498.0, oy + 24.0, 12.5, Color::rgb(10, 132, 255));
     ctx.surf.draw_text(
         ctx.gfx,
