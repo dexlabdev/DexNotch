@@ -54,7 +54,8 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::Win32::Graphics::Imaging::D2D::IWICImagingFactory2;
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapDecoder,
-    WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnLoad,
+    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeMedianCut,
+    WICDecodeMetadataCacheOnLoad,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -1645,6 +1646,201 @@ impl WindowSurface {
             false,
             true,
         );
+    }
+
+    /// Draws Nusa's 6-petal rotating sparkle mark (used in Notes AI button & Summarizing header).
+    pub fn draw_petal_mark(
+        &self,
+        cx: f32,
+        cy: f32,
+        scale: f32,
+        spin_rad: f32,
+        time: f32,
+        live: bool,
+        alpha: f32,
+    ) {
+        if alpha <= 0.01 {
+            return;
+        }
+        for i in 0..6 {
+            let phase = (i as f32) * std::f32::consts::FRAC_PI_3;
+            let wave = if live {
+                let s = 0.5 + 0.5 * (time * 4.2 - phase).sin();
+                s * s * (3.0 - 2.0 * s)
+            } else {
+                0.55
+            };
+            let p = 0.62 + 0.55 * wave;
+            let ang = spin_rad + phase;
+            let rad = (4.4 + 0.6 * wave) * scale;
+            let px = cx + ang.sin() * rad;
+            let py = cy - ang.cos() * rad;
+            let deg = ang.to_degrees();
+            self.fill_ellipse_rot(
+                px,
+                py,
+                1.5 * p * scale,
+                2.7 * p * scale,
+                deg,
+                Color::rgba(255, 255, 255, alpha * (0.32 + 0.68 * wave)),
+            );
+        }
+    }
+
+    /// Draws Nusa's folded-corner colored note emblem (`14x16` default scaled cleanly).
+    pub fn draw_mini_note_icon(&self, x: f32, y: f32, w: f32, h: f32, rx: f32, accent: Color) {
+        let sx = w / 14.0;
+        let sy = h / 16.0;
+        self.fill_round_rect(x, y, w, h, rx, accent);
+        let dark = Color::rgba(
+            (accent.r * 0.68 * 255.0) as u8,
+            (accent.g * 0.68 * 255.0) as u8,
+            (accent.b * 0.68 * 255.0) as u8,
+            accent.a,
+        );
+        self.fill_round_rect(
+            x + 9.5 * sx,
+            y,
+            4.5 * sx,
+            4.5 * sy,
+            1.2 * sx,
+            dark,
+        );
+        let ink = Color::rgba(24, 20, 4, accent.a * 0.85);
+        for (ly, lw) in [(7.0, 7.0), (10.2, 7.0), (13.2, 4.2)] {
+            self.draw_line(
+                x + 3.5 * sx,
+                y + ly * sy,
+                x + (3.5 + lw) * sx,
+                y + ly * sy,
+                (1.25 * sy).max(1.0),
+                ink,
+            );
+        }
+    }
+
+    /// Draws a clean trash icon centered at `(cx, cy)`.
+    pub fn draw_trash_icon(&self, gfx: &GfxContext, cx: f32, cy: f32, col: Color) {
+        self.draw_line(cx - 5.0, cy - 3.6, cx + 5.0, cy - 3.6, 1.3, col);
+        self.draw_line(cx - 1.8, cy - 5.4, cx + 1.8, cy - 5.4, 1.3, col);
+        self.draw_polyline(
+            gfx,
+            &[
+                (cx - 3.8, cy - 3.6),
+                (cx - 3.0, cy + 5.0),
+                (cx + 3.0, cy + 5.0),
+                (cx + 3.8, cy - 3.6),
+            ],
+            1.3,
+            col,
+            false,
+            true,
+        );
+    }
+
+    /// Draws a clean bookmark/pin icon centered at `(cx, cy)`.
+    pub fn draw_pin_icon(&self, gfx: &GfxContext, cx: f32, cy: f32, col: Color, filled: bool) {
+        if filled {
+            self.fill_round_rect(cx - 2.3, cy - 5.2, 4.6, 5.8, 1.2, col);
+        } else {
+            self.stroke_round_rect(cx - 2.3, cy - 5.2, 4.6, 5.8, 1.2, 1.2, col);
+        }
+        self.draw_line(cx - 3.8, cy + 0.8, cx + 3.8, cy + 0.8, 1.3, col);
+        self.draw_line(cx, cy + 0.8, cx, cy + 5.4, 1.3, col);
+        let _ = gfx;
+    }
+}
+
+/// Extracts a vibrant ambient glow color from encoded album artwork bytes (defaults to Nusa sapphire).
+pub fn extract_album_glow(gfx: &GfxContext, bytes: &[u8]) -> Color {
+    let fallback = Color::rgb(42, 92, 210);
+    if bytes.is_empty() {
+        return fallback;
+    }
+    let decoded: Option<[u8; 16 * 16 * 4]> = unsafe {
+        let stream = gfx.wic.CreateStream().ok();
+        let decoder: Option<IWICBitmapDecoder> = stream.and_then(|s| {
+            s.InitializeFromMemory(bytes).ok()?;
+            gfx.wic
+                .CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnLoad)
+                .ok()
+        });
+        decoder.and_then(|dec| {
+            let frame = dec.GetFrame(0).ok()?;
+            let scaler = gfx.wic.CreateBitmapScaler().ok()?;
+            scaler
+                .Initialize(&frame, 16, 16, WICBitmapInterpolationModeFant)
+                .ok()?;
+            let conv = gfx.wic.CreateFormatConverter().ok()?;
+            conv.Initialize(
+                &scaler,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeMedianCut,
+            )
+            .ok()?;
+            let mut buf = [0u8; 16 * 16 * 4];
+            conv.CopyPixels(std::ptr::null(), 16 * 4, &mut buf).ok()?;
+            Some(buf)
+        })
+    };
+
+    let Some(buf) = decoded else {
+        return fallback;
+    };
+
+    let mut wr = 0.0_f32;
+    let mut wg = 0.0_f32;
+    let mut wb = 0.0_f32;
+    let mut wsum = 0.0_f32;
+
+    for px in buf.chunks_exact(4) {
+        let a = px[3] as f32 / 255.0;
+        if a < 0.5 {
+            continue;
+        }
+        let b = (px[0] as f32 / a).clamp(0.0, 255.0);
+        let g = (px[1] as f32 / a).clamp(0.0, 255.0);
+        let r = (px[2] as f32 / a).clamp(0.0, 255.0);
+        let max_c = r.max(g).max(b);
+        let min_c = r.min(g).min(b);
+        if max_c < 34.0 || min_c > 235.0 {
+            continue;
+        }
+        let sat = (max_c - min_c) / max_c.max(1.0);
+        let lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+        let lum_score = 1.0 - (lum - 0.52).abs() * 1.3;
+        let weight = (0.15 + sat * sat * 2.8) * lum_score.max(0.15);
+        wr += r * weight;
+        wg += g * weight;
+        wb += b * weight;
+        wsum += weight;
+    }
+
+    if wsum <= 0.05 {
+        return fallback;
+    }
+    let mut r = (wr / wsum) / 255.0;
+    let mut g = (wg / wsum) / 255.0;
+    let mut b = (wb / wsum) / 255.0;
+    // Boost vividness slightly and cap peak luminance so white lyrics stay sharp
+    let max_c = r.max(g).max(b).max(0.001);
+    let min_c = r.min(g).min(b);
+    let mid = (max_c + min_c) * 0.5;
+    if (max_c - min_c) > 0.06 {
+        let boost = 1.25_f32;
+        r = (mid + (r - mid) * boost).clamp(0.0, 1.0);
+        g = (mid + (g - mid) * boost).clamp(0.0, 1.0);
+        b = (mid + (b - mid) * boost).clamp(0.0, 1.0);
+    }
+    let scale = (0.78 / r.max(g).max(b).max(0.35)).min(1.35);
+    Color {
+        r: (r * scale).clamp(0.08, 0.92),
+        g: (g * scale).clamp(0.08, 0.92),
+        b: (b * scale).clamp(0.12, 0.96),
+        a: 1.0,
     }
 }
 

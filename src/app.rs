@@ -21,19 +21,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::app_anim::{nusa_springs, SpringVal};
+use crate::app_anim::{nusa_springs, smoothstep, SpringVal};
 use crate::app_pages::{
     draw_bottom_wave, draw_eq_bars, draw_expanded_page, draw_notch_chrome_nav, draw_water_drop,
-    HitZone, PageAction, PageRenderCtx,
+    HitZone, NoteEditorView, PageAction, PageRenderCtx,
 };
-use crate::ask::{ask_submit, save_and_verify_key, AskState};
+use crate::ask::{ask_submit, call_ai, save_and_verify_key, AskState};
 use crate::clipboard::ClipboardHistory;
 use crate::config::{data_dir, NotchStyle, NotchTheme, PageId, Settings, APP_VERSION};
 use crate::fx::{refresh_rates_async, try_eval_currency, try_eval_quick, FxRates};
 use crate::gcal::{connect_and_sync, sync_now, GcalState};
 use crate::gfx::{
-    build_notch_geometry, notch_metrics, notch_region_points, rect_contains, Color, FontWeight,
-    GfxContext, TextAlign, WindowSurface,
+    build_notch_geometry, extract_album_glow, notch_metrics, notch_region_points, rect_contains,
+    Color, FontWeight, GfxContext, GradStop, TextAlign, WindowSurface,
 };
 use crate::headset::{spawn_bluetooth_watcher, BluetoothEvent};
 use crate::hotkey::{register_all, unregister_all, HK_ID_ASK, HK_ID_NOTE, HK_ID_OCR, HK_ID_SEL};
@@ -52,8 +52,8 @@ use crate::selask::{capture_selection_text, run_selected_action, SelAskState};
 use crate::settings::{SettingsAction, SettingsWindow};
 use crate::shelf::{register_drop_target, DropPayload, DropQueue, ShelfStore};
 use crate::system::{
-    get_clipboard_text, is_fullscreen_on_monitor, list_monitors, open_target, play_chime,
-    send_ctrl_v, send_volume_mute, set_clipboard_text, set_startup_enabled, to_wide,
+    get_clipboard_text, is_fullscreen_on_monitor, list_monitors, load_secret, open_target,
+    play_chime, send_ctrl_v, send_volume_mute, set_clipboard_text, set_startup_enabled, to_wide,
     windows_transparency_enabled, MonitorInfo,
 };
 use crate::todo::TodoStore;
@@ -72,6 +72,100 @@ const TIMER_FRAME: usize = 1;
 const TIMER_SLOW: usize = 2;
 const CANVAS_MAX_W: u32 = 1060;
 const CANVAS_MAX_H: u32 = 540;
+
+#[derive(Debug, Clone, Default)]
+pub struct NoteAiAsync {
+    pub loading: bool,
+    pub label: String,
+    pub result: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveNoteEdit {
+    pub id: u64,
+    pub title: String,
+    pub body: String,
+    pub color: usize,
+    pub pin: bool,
+    pub focus_title: bool,
+    pub cursor_char: usize,
+    pub ai_bar_open: bool,
+    pub ai_label: String,
+    pub ai_result: String,
+    pub ai_err: Option<String>,
+    pub edited_label: String,
+    pub saved_until: Option<Instant>,
+}
+
+impl ActiveNoteEdit {
+    fn from_note(n: &crate::notes::NoteItem, focus_title: bool) -> Self {
+        let len = if focus_title {
+            n.title.chars().count()
+        } else {
+            n.body.chars().count()
+        };
+        let edited_label = if n.t > 0 {
+            let st = unsafe { GetLocalTime() };
+            format!("Edited {:02}:{:02}", st.wHour, st.wMinute)
+        } else {
+            "New note".into()
+        };
+        Self {
+            id: n.id,
+            title: n.title.clone(),
+            body: n.body.clone(),
+            color: n.color,
+            pin: n.pin,
+            focus_title,
+            cursor_char: len,
+            ai_bar_open: false,
+            ai_label: String::new(),
+            ai_result: String::new(),
+            ai_err: None,
+            edited_label,
+            saved_until: None,
+        }
+    }
+
+    fn focused_len(&self) -> usize {
+        if self.focus_title {
+            self.title.chars().count()
+        } else {
+            self.body.chars().count()
+        }
+    }
+
+    fn insert_str(&mut self, s: &str) {
+        let target = if self.focus_title { &mut self.title } else { &mut self.body };
+        let byte_idx = target
+            .char_indices()
+            .nth(self.cursor_char)
+            .map(|(i, _)| i)
+            .unwrap_or(target.len());
+        target.insert_str(byte_idx, s);
+        self.cursor_char += s.chars().count();
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor_char == 0 {
+            return;
+        }
+        let target = if self.focus_title { &mut self.title } else { &mut self.body };
+        let del_pos = self.cursor_char - 1;
+        if let Some((start_b, ch)) = target.char_indices().nth(del_pos) {
+            target.drain(start_b..start_b + ch.len_utf8());
+            self.cursor_char = del_pos;
+        }
+    }
+
+    fn delete_fwd(&mut self) {
+        let target = if self.focus_title { &mut self.title } else { &mut self.body };
+        if let Some((start_b, ch)) = target.char_indices().nth(self.cursor_char) {
+            target.drain(start_b..start_b + ch.len_utf8());
+        }
+    }
+}
 
 pub struct DexNotchApp {
     pub hwnd: HWND,
@@ -113,9 +207,22 @@ pub struct DexNotchApp {
     pub clip: ClipboardHistory,
     pub hud: HudTracker,
 
-    // Cached artwork bitmap
+    // Cached artwork bitmap & reactive glow
     art_bmp: Option<ID2D1Bitmap1>,
     art_hash: u64,
+    art_glow_cur: Color,
+    art_glow_target: Color,
+
+    // Rolling lyrics state (expanded split & minimized pill)
+    lyr_spring: SpringVal,
+    closed_lyr_idx: Option<usize>,
+    closed_lyr_prev: String,
+    closed_lyr_curr: String,
+    closed_lyr_roll: f32,
+
+    // In-capsule 1:1 Note Editor state
+    note_edit: Option<ActiveNoteEdit>,
+    note_ai: Arc<Mutex<NoteAiAsync>>,
 
     // UI & animation state
     pub expanded: bool,
@@ -306,6 +413,15 @@ impl DexNotchApp {
                 hud,
                 art_bmp: None,
                 art_hash: 0,
+                art_glow_cur: Color::rgb(42, 92, 210),
+                art_glow_target: Color::rgb(42, 92, 210),
+                lyr_spring: SpringVal::new(0.0),
+                closed_lyr_idx: None,
+                closed_lyr_prev: String::new(),
+                closed_lyr_curr: String::new(),
+                closed_lyr_roll: 1.0,
+                note_edit: None,
+                note_ai: Arc::new(Mutex::new(NoteAiAsync::default())),
                 expanded: false,
                 pinned_open: false,
                 active_page,
@@ -385,7 +501,13 @@ impl DexNotchApp {
     fn is_ask_overlay_active(&self) -> bool {
         let sel = self.sel_ask.lock().map(|s| s.active).unwrap_or(false);
         let ocr = self.ocr_res.lock().map(|o| o.active).unwrap_or(false);
-        sel || ocr || self.active_page == PageId::Ask
+        sel || ocr || self.note_edit.is_some() || self.active_page == PageId::Ask
+    }
+
+    fn is_wave_active(&self) -> bool {
+        let sel = self.sel_ask.lock().map(|s| s.active).unwrap_or(false);
+        let ocr = self.ocr_res.lock().map(|o| o.active).unwrap_or(false);
+        (sel || ocr || self.active_page == PageId::Ask) && self.note_edit.is_none()
     }
 
     /// Returns exact Nusa DP target `(body_w, body_h, detach, capsule)` for the current state.
@@ -393,6 +515,23 @@ impl DexNotchApp {
         let floating = if self.settings.notch_style == NotchStyle::Floating { 1.0 } else { 0.0 };
 
         if self.expanded {
+            if let Some(ne) = &self.note_edit {
+                let ai_vis = ne.ai_err.is_some()
+                    || !ne.ai_result.is_empty()
+                    || self.note_ai.lock().map(|a| a.loading).unwrap_or(false);
+                let ai_h: f32 = if !ai_vis {
+                    0.0
+                } else if self.note_ai.lock().map(|a| a.loading).unwrap_or(false) {
+                    48.0
+                } else {
+                    let tlen = ne.ai_err.as_deref().unwrap_or(&ne.ai_result).chars().count();
+                    let est = ((tlen as f32 / 56.0).ceil() as usize).clamp(1, 5);
+                    44.0 + est as f32 * 17.0
+                };
+                let n_lines = ne.body.split('\n').count().clamp(2, 8);
+                let h = (48.0 + n_lines as f32 * 21.7 + 44.0 + ai_h).clamp(154.0, 340.0);
+                return (460.0, h, 1.0, 1.0);
+            }
             let sel_active = self.sel_ask.lock().map(|s| s.active).unwrap_or(false);
             let ocr_active = self.ocr_res.lock().map(|o| o.active).unwrap_or(false);
             if sel_active || ocr_active {
@@ -442,8 +581,11 @@ impl DexNotchApp {
         {
             return (310.0, 60.0, floating, floating);
         }
-        let media_active = self.media.lock().map(|m| m.active).unwrap_or(false);
-        if media_active && !self.settings.minimal {
+        let media = self.media.lock().map(|m| m.clone()).unwrap_or_default();
+        if media.active && !self.settings.minimal {
+            if self.settings.lyrics && media.playing && !self.closed_lyr_curr.is_empty() {
+                return (360.0, 32.0, floating, floating);
+            }
             return (416.0, 32.0, floating, floating);
         }
         if self.settings.minimal {
@@ -538,8 +680,10 @@ impl DexNotchApp {
         let m3 = self.spring_det.step_kd(dt, nusa_springs::DETACH.0, nusa_springs::DETACH.1, fast);
         let m4 = self.spring_cap.step_kd(dt, nusa_springs::ASK_CAPSULE.0, nusa_springs::ASK_CAPSULE.1, fast);
 
+        let mut glow_moving = false;
+
         if self.settings.lyrics {
-            let (title, artist, pos, active, art_hash, art_bytes) = self
+            let (title, artist, pos, active, playing, art_hash, art_bytes) = self
                 .media
                 .lock()
                 .map(|m| (
@@ -547,44 +691,62 @@ impl DexNotchApp {
                     m.artist.clone(),
                     m.estimated_pos_ms(),
                     m.active,
+                    m.playing,
                     m.art_hash,
                     m.art_bytes.clone(),
                 ))
                 .unwrap_or_default();
             if active && !title.is_empty() {
                 request_lyrics(self.lyrics.clone(), title.clone(), artist.clone());
-                if let Some(lc) = self.lyric_card.as_mut() {
-                    if lc.visible {
-                        if let Ok(lyr) = self.lyrics.lock() {
-                            if let Some((idx, curr)) = lyr.current_line(pos, self.settings.lyrics_earlier) {
-                                let prev = if idx > 0 { lyr.lines[idx - 1].text.as_str() } else { "" };
-                                let next = lyr.lines.get(idx + 1).map(|l| l.text.as_str()).unwrap_or("");
-                                lc.update_and_draw(
-                                    &self.gfx,
-                                    &title,
-                                    &artist,
-                                    art_hash,
-                                    &art_bytes,
-                                    prev,
-                                    curr,
-                                    next,
-                                );
-                            } else {
-                                lc.update_and_draw(
-                                    &self.gfx,
-                                    &title,
-                                    &artist,
-                                    art_hash,
-                                    &art_bytes,
-                                    "",
-                                    "♪",
-                                    "",
-                                );
+                if let Ok(lyr) = self.lyrics.lock() {
+                    let cur = lyr.current_line(pos, self.settings.lyrics_earlier);
+                    if let Some((idx, line_txt)) = cur {
+                        self.lyr_spring.target = idx as f32;
+                        let disp = if line_txt.trim().is_empty() { "♪" } else { line_txt.trim() };
+                        if self.closed_lyr_idx != Some(idx) {
+                            if self.closed_lyr_curr != disp {
+                                self.closed_lyr_prev = self.closed_lyr_curr.clone();
+                                self.closed_lyr_curr = disp.to_string();
+                                if self.closed_lyr_prev.is_empty() {
+                                    self.closed_lyr_roll = 1.0;
+                                } else {
+                                    self.closed_lyr_roll = 0.0;
+                                }
                             }
+                            self.closed_lyr_idx = Some(idx);
+                        }
+                    } else if lyr.lines.is_empty() {
+                        self.closed_lyr_idx = None;
+                        self.closed_lyr_curr.clear();
+                        self.closed_lyr_prev.clear();
+                    }
+
+                    if let Some(lc) = self.lyric_card.as_mut() {
+                        if lc.visible {
+                            lc.update_synced(
+                                &self.gfx,
+                                &title,
+                                &artist,
+                                art_hash,
+                                &art_bytes,
+                                &lyr.lines,
+                                cur.map(|(i, _)| i),
+                            );
                         }
                     }
                 }
+                let _ = playing;
+            } else {
+                self.closed_lyr_idx = None;
+                self.closed_lyr_curr.clear();
+                self.closed_lyr_prev.clear();
             }
+        }
+
+        let mut lyr_moving = self.lyr_spring.step_kd(dt, 120.0, 18.0, false);
+        if self.closed_lyr_roll < 1.0 {
+            self.closed_lyr_roll = (self.closed_lyr_roll + dt / 0.40).min(1.0);
+            lyr_moving = true;
         }
 
         if let Ok(m) = self.media.lock() {
@@ -595,6 +757,35 @@ impl DexNotchApp {
                 } else {
                     None
                 };
+                self.art_glow_target = if m.active {
+                    extract_album_glow(&self.gfx, &m.art_bytes)
+                } else {
+                    Color::rgb(42, 92, 210)
+                };
+            }
+        }
+
+        let gdiff = (self.art_glow_cur.r - self.art_glow_target.r).abs()
+            + (self.art_glow_cur.g - self.art_glow_target.g).abs()
+            + (self.art_glow_cur.b - self.art_glow_target.b).abs();
+        if gdiff > 0.008 {
+            self.art_glow_cur = self.art_glow_cur.lerp(self.art_glow_target, (dt * 4.0).clamp(0.0, 1.0));
+            glow_moving = true;
+        }
+
+        // Sync completed async Notes AI result back into active note edit
+        if let Some(ne) = self.note_edit.as_mut() {
+            if let Ok(ai) = self.note_ai.lock() {
+                if !ai.loading {
+                    if !ai.result.is_empty() && ne.ai_result != ai.result {
+                        ne.ai_result = ai.result.clone();
+                        ne.ai_label = ai.label.clone();
+                    }
+                    if ai.error.is_some() && ne.ai_err != ai.error {
+                        ne.ai_err = ai.error.clone();
+                        ne.ai_label = ai.label.clone();
+                    }
+                }
             }
         }
 
@@ -604,12 +795,15 @@ impl DexNotchApp {
         let media_playing = self.media.lock().map(|m| m.active && m.playing).unwrap_or(false);
         let ask_busy = self.ask.lock().map(|a| a.loading).unwrap_or(false)
             || self.sel_ask.lock().map(|s| s.busy).unwrap_or(false)
-            || self.ocr_res.lock().map(|o| o.busy).unwrap_or(false);
+            || self.ocr_res.lock().map(|o| o.busy).unwrap_or(false)
+            || self.note_ai.lock().map(|a| a.loading).unwrap_or(false);
 
         let needs_draw = m1
             || m2
             || m3
             || m4
+            || lyr_moving
+            || glow_moving
             || self.expanded
             || media_playing
             || ask_busy
@@ -759,6 +953,8 @@ impl DexNotchApp {
         });
 
         if !inside && !in_tool_window && lbtn_edge && self.expanded {
+            self.flush_save_active_note(false);
+            self.note_edit = None;
             self.expanded = false;
             self.pinned_open = false;
             self.ask_typing = false;
@@ -776,7 +972,12 @@ impl DexNotchApp {
             }
         } else {
             self.hover_open_since = None;
-            if self.expanded && !self.pinned_open && !self.ask_typing && !self.todo_input_mode {
+            if self.expanded
+                && !self.pinned_open
+                && !self.ask_typing
+                && !self.todo_input_mode
+                && self.note_edit.is_none()
+            {
                 let leave = self.hover_leave_since.get_or_insert_with(Instant::now);
                 if leave.elapsed() >= Duration::from_millis(260) {
                     self.expanded = false;
@@ -874,7 +1075,7 @@ impl DexNotchApp {
             if self.surface.push_geometry_clip(&geom_ref, bounds) {
                 self.hits.clear();
 
-                let ask_or_popup = (self.expanded && self.is_ask_overlay_active())
+                let ask_or_popup = (self.expanded && self.is_wave_active())
                     || (!self.expanded && m.h > 44.0);
                 if ask_or_popup {
                     let wave_power = if self.ask.lock().map(|a| a.loading).unwrap_or(false)
@@ -1138,31 +1339,102 @@ impl DexNotchApp {
         let media = self.media.lock().ok().map(|m| m.clone()).unwrap_or_default();
 
         if media.active && !self.settings.minimal {
-            // Closed media wings: left artwork + title | center HH:MM | right artist + 5 eq bars
+            // Album-art ambient glow along the lower 88% of minimized notch (`drawPill` / `pamb`)
+            let pill_glow = [
+                GradStop { pos: 0.0, color: self.art_glow_cur.with_alpha(0.0) },
+                GradStop { pos: 0.45, color: self.art_glow_cur.with_alpha(0.18) },
+                GradStop { pos: 0.80, color: self.art_glow_cur.with_alpha(0.46) },
+                GradStop { pos: 1.0, color: self.art_glow_cur.with_alpha(0.76) },
+            ];
+            let gy0 = py + ph * 0.12;
+            let gh = ph * 0.88;
+            self.surface.fill_round_rect_grad(
+                px,
+                gy0,
+                pw,
+                gh,
+                0.0,
+                px,
+                gy0,
+                px,
+                gy0 + gh,
+                &pill_glow,
+            );
+
             let art_s = (ph - 10.0).max(18.0);
-            let ax = px + 14.0;
+            let ax = px + 10.0;
             let ay = py + (ph - art_s) * 0.5;
             if let Some(bmp) = &self.art_bmp {
                 if self.surface.push_round_clip(&self.gfx, ax, ay, art_s, art_s, 6.0) {
                     self.surface.draw_bitmap(bmp, ax, ay, art_s, art_s, 1.0);
                     self.surface.pop_clip();
                 }
+                self.surface.stroke_round_rect(ax, ay, art_s, art_s, 6.0, 0.5, Color::rgba(255, 255, 255, 0.14));
             } else {
                 self.surface.fill_round_rect(ax, ay, art_s, art_s, 6.0, Color::rgba(255, 255, 255, 0.14));
             }
-            self.surface.draw_text(
-                &self.gfx,
-                &media.title,
-                ax + art_s + 8.0,
-                py,
-                118.0,
-                ph,
-                11.5,
-                FontWeight::SemiBold,
-                TextAlign::Left,
-                Color::rgb(255, 255, 255),
-                false,
-            );
+
+            if self.settings.lyrics && media.playing && !self.closed_lyr_curr.is_empty() {
+                // Minimized Nusa synced-lyrics pill (`assets_new14.js` `drawPill`: outgoing rolls up, incoming rises cleanly)
+                let lyr_a = smoothstep(210.0, 310.0, pw);
+                let tx = ax + art_s + 8.0;
+                let tw = (pw - (art_s + 46.0)).max(10.0);
+                if lyr_a > 0.02 && tw > 24.0 && self.surface.push_round_clip(&self.gfx, tx, py, tw, ph, 4.0) {
+                    let q = smoothstep(0.0, 1.0, self.closed_lyr_roll);
+                    if q < 0.99 && !self.closed_lyr_prev.is_empty() {
+                        self.surface.draw_text(
+                            &self.gfx,
+                            &self.closed_lyr_prev,
+                            tx,
+                            py - 9.5 * q,
+                            tw,
+                            ph,
+                            12.0,
+                            FontWeight::SemiBold,
+                            TextAlign::Center,
+                            Color::rgba(255, 255, 255, (1.0 - q) * lyr_a),
+                            false,
+                        );
+                    }
+                    self.surface.draw_text(
+                        &self.gfx,
+                        &self.closed_lyr_curr,
+                        tx,
+                        py + 9.5 * (1.0 - q),
+                        tw,
+                        ph,
+                        12.0,
+                        FontWeight::SemiBold,
+                        TextAlign::Center,
+                        Color::rgba(255, 255, 255, q * lyr_a),
+                        false,
+                    );
+                    self.surface.pop_clip();
+                }
+                draw_eq_bars(&self.surface, px + pw - 19.0, cy, media.playing, anim_time, 0.92);
+                return;
+            }
+
+            let wing_a = smoothstep(260.0, 355.0, pw);
+            let clk_left = px + pw * 0.5 - 30.0;
+            let clk_right = px + pw * 0.5 + 30.0;
+            let title_x = ax + art_s + 8.0;
+            let title_w = (clk_left - 6.0 - title_x).max(0.0);
+            if wing_a > 0.02 && title_w > 18.0 {
+                self.surface.draw_text(
+                    &self.gfx,
+                    &media.title,
+                    title_x,
+                    py,
+                    title_w,
+                    ph,
+                    11.5,
+                    FontWeight::SemiBold,
+                    TextAlign::Left,
+                    Color::rgba(255, 255, 255, wing_a),
+                    false,
+                );
+            }
 
             if self.settings.show_clock {
                 let st = unsafe { GetLocalTime() };
@@ -1170,9 +1442,9 @@ impl DexNotchApp {
                 self.surface.draw_text(
                     &self.gfx,
                     &clk,
-                    px + pw * 0.5 - 32.0,
+                    px + pw * 0.5 - 30.0,
                     py,
-                    64.0,
+                    60.0,
                     ph,
                     15.0,
                     FontWeight::Bold,
@@ -1182,20 +1454,24 @@ impl DexNotchApp {
                 );
             }
 
-            self.surface.draw_text(
-                &self.gfx,
-                &media.artist,
-                px + pw - 150.0,
-                py,
-                104.0,
-                ph,
-                10.5,
-                FontWeight::Regular,
-                TextAlign::Right,
-                Color::rgba(255, 255, 255, 0.52),
-                false,
-            );
-            draw_eq_bars(&self.surface, px + pw - 24.0, cy, media.playing, anim_time, 0.92);
+            let art_x = clk_right + 6.0;
+            let art_w = (px + pw - 34.0 - art_x).max(0.0);
+            if wing_a > 0.02 && art_w > 18.0 {
+                self.surface.draw_text(
+                    &self.gfx,
+                    &media.artist,
+                    art_x,
+                    py,
+                    art_w,
+                    ph,
+                    10.5,
+                    FontWeight::Regular,
+                    TextAlign::Right,
+                    Color::rgba(255, 255, 255, 0.52 * wing_a),
+                    false,
+                );
+            }
+            draw_eq_bars(&self.surface, px + pw - 20.0, cy, media.playing, anim_time, 0.92);
             return;
         }
 
@@ -1349,12 +1625,34 @@ impl DexNotchApp {
             None
         };
 
+        let caret_on = (self.tick_count / 28) % 2 == 0;
+        let note_ai_loading = self.note_ai.lock().map(|a| a.loading).unwrap_or(false);
+        let note_edit_view = self.note_edit.as_ref().map(|ne| NoteEditorView {
+            id: ne.id,
+            title: &ne.title,
+            body: &ne.body,
+            color: ne.color,
+            pin: ne.pin,
+            focus_title: ne.focus_title,
+            cursor_char: ne.cursor_char,
+            caret_on,
+            ai_bar_open: ne.ai_bar_open,
+            ai_loading: note_ai_loading,
+            ai_label: &ne.ai_label,
+            ai_result: &ne.ai_result,
+            ai_err: ne.ai_err.as_deref(),
+            edited_label: &ne.edited_label,
+            saved_flash: ne.saved_until.map(|t| t > Instant::now()).unwrap_or(false),
+        });
+
         let rctx = PageRenderCtx {
             gfx: &self.gfx,
             surf: &self.surface,
             settings: &self.settings,
             media: &media,
             art_bmp: self.art_bmp.as_ref(),
+            art_glow: self.art_glow_cur,
+            lyr_scroll: self.lyr_spring.val,
             lyrics: &lyrics,
             notifs: &notifs,
             todo: &self.todo,
@@ -1370,7 +1668,7 @@ impl DexNotchApp {
             ask: &ask,
             ask_input: &self.ask_input,
             ask_translate_mode: self.ask_translate_mode,
-            ask_caret_on: self.ask_typing && (self.tick_count / 30) % 2 == 0,
+            ask_caret_on: self.ask_typing && caret_on,
             fx_preview: fx_preview.as_deref(),
             todo_input_mode: self.todo_input_mode,
             todo_input_buf: &self.todo_input_buf,
@@ -1381,6 +1679,7 @@ impl DexNotchApp {
             water_chart_mode: self.water_chart_mode,
             sel_ask: &sel_ask,
             ocr_res: &ocr_res,
+            note_edit: note_edit_view.as_ref(),
             lyric_card_open: lyric_open,
             anim_time,
             cursor_dp: self.cursor_dp,
@@ -1522,9 +1821,16 @@ impl DexNotchApp {
             PageAction::TodoCalPrevMonth => self.cal_month_offset -= 1,
             PageAction::TodoCalNextMonth => self.cal_month_offset += 1,
             PageAction::NoteOpen(id) => {
-                if let Some(n) = self.notes.notes.iter().find(|x| x.id == id) {
-                    if let Some(ed) = self.note_editor.as_mut() {
-                        ed.open_note(n.id, &n.title, &n.body, n.color);
+                if let Some(n) = self.notes.notes.iter().find(|x| x.id == id).cloned() {
+                    self.active_page = PageId::Notes;
+                    self.note_edit = Some(ActiveNoteEdit::from_note(&n, false));
+                    if let Ok(mut ai) = self.note_ai.lock() {
+                        *ai = NoteAiAsync::default();
+                    }
+                    self.expanded = true;
+                    self.pinned_open = true;
+                    unsafe {
+                        let _ = SetForegroundWindow(self.hwnd);
                     }
                 }
             }
@@ -1536,13 +1842,151 @@ impl DexNotchApp {
                 };
                 let id = self
                     .notes
-                    .add_note("New note".into(), body.clone(), self.settings.notes_color);
-                if let Some(ed) = self.note_editor.as_mut() {
-                    ed.open_note(id, "New note", &body, self.settings.notes_color);
+                    .add_note(String::new(), body, self.settings.notes_color);
+                if let Some(n) = self.notes.notes.iter().find(|x| x.id == id).cloned() {
+                    self.active_page = PageId::Notes;
+                    self.note_edit = Some(ActiveNoteEdit::from_note(&n, true));
+                    if let Ok(mut ai) = self.note_ai.lock() {
+                        *ai = NoteAiAsync::default();
+                    }
+                    self.expanded = true;
+                    self.pinned_open = true;
+                    unsafe {
+                        let _ = SetForegroundWindow(self.hwnd);
+                    }
                 }
             }
             PageAction::NotePin(id) => self.notes.toggle_pin(id),
             PageAction::NoteDelete(id) => self.notes.delete_note(id),
+            PageAction::NoteEdFocusTitle(ft) => {
+                if let Some(ne) = self.note_edit.as_mut() {
+                    if ne.focus_title != ft {
+                        ne.focus_title = ft;
+                        ne.cursor_char = ne.focused_len();
+                    }
+                    unsafe {
+                        let _ = SetForegroundWindow(self.hwnd);
+                    }
+                }
+            }
+            PageAction::NoteEdCycleColor => {
+                if let Some(ne) = self.note_edit.as_mut() {
+                    ne.color = (ne.color + 1) % 5;
+                }
+                self.flush_save_active_note(true);
+            }
+            PageAction::NoteEdTogglePin => {
+                if let Some(ne) = self.note_edit.as_mut() {
+                    ne.pin = !ne.pin;
+                }
+                self.flush_save_active_note(true);
+            }
+            PageAction::NoteEdDelete => {
+                if let Some(ne) = self.note_edit.take() {
+                    self.notes.delete_note(ne.id);
+                }
+                if let Ok(mut ai) = self.note_ai.lock() {
+                    *ai = NoteAiAsync::default();
+                }
+            }
+            PageAction::NoteEdToggleFormat => {
+                if let Some(ne) = self.note_edit.as_mut() {
+                    if !ne.focus_title {
+                        let lines: Vec<String> = ne.body.split('\n').map(|s| s.to_string()).collect();
+                        if !lines.is_empty() {
+                            // Try inline math evaluation on last line if ending in '=', else toggle bullet / checklist
+                            let mut out = lines;
+                            if let Some(last) = out.last_mut() {
+                                let trimmed = last.trim();
+                                if trimmed.ends_with('=') {
+                                    if let Some(ans) = try_eval_quick(trimmed)
+                                        .or_else(|| self.fx.lock().ok().and_then(|g| try_eval_currency(trimmed, &g)))
+                                    {
+                                        last.push(' ');
+                                        last.push_str(&ans);
+                                    }
+                                } else if let Some(r) = last.strip_prefix("[ ] ") {
+                                    *last = format!("- {}", r);
+                                } else if let Some(r) = last.strip_prefix("[x] ").or_else(|| last.strip_prefix("[X] ")) {
+                                    *last = format!("- {}", r);
+                                } else if let Some(r) = last.strip_prefix("- ") {
+                                    *last = r.to_string();
+                                } else {
+                                    *last = format!("[ ] {}", last);
+                                }
+                            }
+                            ne.body = out.join("\n");
+                            ne.cursor_char = ne.body.chars().count();
+                        }
+                    }
+                }
+                self.flush_save_active_note(true);
+            }
+            PageAction::NoteEdToggleChecklist(line_idx) => {
+                if let Some(ne) = self.note_edit.as_mut() {
+                    let mut lines: Vec<String> = ne.body.split('\n').map(|s| s.to_string()).collect();
+                    if let Some(line) = lines.get_mut(line_idx) {
+                        if let Some(rest) = line.strip_prefix("[x] ").or_else(|| line.strip_prefix("[X] ")) {
+                            *line = format!("[ ] {}", rest);
+                        } else if let Some(rest) = line.strip_prefix("[ ] ") {
+                            *line = format!("[x] {}", rest);
+                        }
+                    }
+                    ne.body = lines.join("\n");
+                }
+                self.flush_save_active_note(true);
+            }
+            PageAction::NoteEdToggleAiBar => {
+                if let Some(ne) = self.note_edit.as_mut() {
+                    ne.ai_bar_open = !ne.ai_bar_open;
+                }
+            }
+            PageAction::NoteEdRunAi(cmd) => {
+                self.run_active_note_ai(cmd);
+            }
+            PageAction::NoteEdAiApply => {
+                if let Some(ne) = self.note_edit.as_mut() {
+                    let res = ne.ai_result.trim().to_string();
+                    if !res.is_empty() {
+                        if ne.ai_label == "Summary" || ne.ai_label == "Translation" {
+                            if !ne.body.trim().is_empty() {
+                                ne.body.push_str("\n");
+                            }
+                            ne.body.push_str(&res);
+                        } else {
+                            ne.body = res;
+                        }
+                        ne.cursor_char = ne.body.chars().count();
+                        ne.ai_result.clear();
+                        ne.ai_err = None;
+                        ne.ai_bar_open = false;
+                    }
+                }
+                self.flush_save_active_note(true);
+            }
+            PageAction::NoteEdAiCopy => {
+                if let Some(ne) = &self.note_edit {
+                    if !ne.ai_result.is_empty() {
+                        set_clipboard_text(&ne.ai_result);
+                    }
+                }
+            }
+            PageAction::NoteEdAiClose => {
+                if let Some(ne) = self.note_edit.as_mut() {
+                    ne.ai_result.clear();
+                    ne.ai_err = None;
+                }
+                if let Ok(mut ai) = self.note_ai.lock() {
+                    *ai = NoteAiAsync::default();
+                }
+            }
+            PageAction::NoteEdDone => {
+                self.flush_save_active_note(false);
+                self.note_edit = None;
+                if let Ok(mut ai) = self.note_ai.lock() {
+                    *ai = NoteAiAsync::default();
+                }
+            }
             PageAction::PomoToggle => {
                 if self.pomo.running {
                     self.pomo.pause();
@@ -1765,6 +2209,94 @@ impl DexNotchApp {
             }
         }
         self.apply_region_and_draw(false);
+    }
+
+    fn flush_save_active_note(&mut self, flash: bool) {
+        if let Some(ne) = self.note_edit.as_mut() {
+            let final_title = if ne.title.trim().is_empty() {
+                ne.body
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .map(|l| l.trim().trim_start_matches("[ ] ").trim_start_matches("- ").chars().take(28).collect())
+                    .unwrap_or_else(|| "Untitled".into())
+            } else {
+                ne.title.clone()
+            };
+            self.notes
+                .update_note(ne.id, final_title, ne.body.clone(), ne.color, ne.pin);
+            let st = unsafe { GetLocalTime() };
+            ne.edited_label = format!("Edited {:02}:{:02}", st.wHour, st.wMinute);
+            if flash {
+                ne.saved_until = Some(Instant::now() + Duration::from_secs(3));
+            }
+        }
+    }
+
+    fn run_active_note_ai(&mut self, cmd: &'static str) {
+        let Some(ne) = self.note_edit.as_mut() else {
+            return;
+        };
+        let content = if ne.title.trim().is_empty() {
+            ne.body.clone()
+        } else {
+            format!("{}\n\n{}", ne.title, ne.body)
+        };
+        if content.trim().is_empty() {
+            ne.ai_label = "Notes AI".into();
+            ne.ai_err = Some("Write a little text first so AI has something to work with.".into());
+            ne.ai_bar_open = false;
+            return;
+        }
+        let Some(key) = load_secret("ai_key") else {
+            ne.ai_label = "Notes AI".into();
+            ne.ai_err = Some("Connect your free Gemini key in Settings → Ask AI & Keys first.".into());
+            ne.ai_bar_open = false;
+            return;
+        };
+        let (label, sys_p) = match cmd {
+            "fix" => (
+                "Fixed writing",
+                "Fix spelling, grammar, and punctuation cleanly while preserving line structure. Reply with ONLY the corrected note body.",
+            ),
+            "list" => (
+                "Checklist",
+                "Convert the note points into concise '- ' action items, one per line. Reply with ONLY the list.",
+            ),
+            "tr" => (
+                "Translation",
+                "Translate the note naturally into English (or Indonesian if already English). Reply with ONLY the translation.",
+            ),
+            _ => (
+                "Summary",
+                "Summarize this note clearly in 1–3 brief sentences. Reply with ONLY the summary.",
+            ),
+        };
+        ne.ai_label = label.into();
+        ne.ai_result.clear();
+        ne.ai_err = None;
+        ne.ai_bar_open = false;
+
+        let shared = self.note_ai.clone();
+        if let Ok(mut st) = shared.lock() {
+            st.loading = true;
+            st.label = label.into();
+            st.result.clear();
+            st.error = None;
+        }
+        let prov = self.settings.ai_provider;
+        let base = self.settings.openai_base_url.clone();
+        let model = self.settings.openai_model.clone();
+        let sys = sys_p.to_string();
+        std::thread::spawn(move || {
+            let res = call_ai(prov, &key, &base, &model, &sys, &content, 384);
+            if let Ok(mut st) = shared.lock() {
+                st.loading = false;
+                match res {
+                    Ok(txt) => st.result = txt,
+                    Err(e) => st.error = Some(e),
+                }
+            }
+        });
     }
 
     fn submit_ask(&mut self) {
@@ -2027,9 +2559,18 @@ impl DexNotchApp {
                 };
                 let nid = self
                     .notes
-                    .add_note("Quick Note".into(), body.clone(), self.settings.notes_color);
-                if let Some(ed) = self.note_editor.as_mut() {
-                    ed.open_note(nid, "Quick Note", &body, self.settings.notes_color);
+                    .add_note(String::new(), body, self.settings.notes_color);
+                if let Some(n) = self.notes.notes.iter().find(|x| x.id == nid).cloned() {
+                    self.active_page = PageId::Notes;
+                    self.note_edit = Some(ActiveNoteEdit::from_note(&n, true));
+                    if let Ok(mut ai) = self.note_ai.lock() {
+                        *ai = NoteAiAsync::default();
+                    }
+                    self.expanded = true;
+                    self.pinned_open = true;
+                    unsafe {
+                        let _ = SetForegroundWindow(self.hwnd);
+                    }
                 }
             }
             HK_ID_OCR => {
@@ -2105,7 +2646,57 @@ unsafe extern "system" fn notch_wnd_proc(
         }
         WM_CHAR => {
             let ch = char::from_u32(wparam.0 as u32).unwrap_or('\0');
-            if app.todo_input_mode {
+            if app.note_edit.is_some() {
+                match ch {
+                    '\t' => {
+                        if let Some(ne) = app.note_edit.as_mut() {
+                            ne.focus_title = !ne.focus_title;
+                            ne.cursor_char = ne.focused_len();
+                        }
+                    }
+                    '\r' => {
+                        let jump_body = app.note_edit.as_ref().map(|n| n.focus_title).unwrap_or(false);
+                        if jump_body {
+                            if let Some(ne) = app.note_edit.as_mut() {
+                                ne.focus_title = false;
+                                ne.cursor_char = ne.body.chars().count();
+                            }
+                        } else if let Some(ne) = app.note_edit.as_mut() {
+                            // Auto-eval '=' or continue list bullet/checklist on newline
+                            let cur_line = ne.body.lines().last().unwrap_or("").trim().to_string();
+                            if cur_line.ends_with('=') {
+                                if let Some(ans) = try_eval_quick(&cur_line)
+                                    .or_else(|| app.fx.lock().ok().and_then(|g| try_eval_currency(&cur_line, &g)))
+                                {
+                                    ne.insert_str(&format!(" {}", ans));
+                                }
+                            }
+                            ne.insert_str("\n");
+                        }
+                        app.flush_save_active_note(true);
+                    }
+                    '\x08' => {
+                        if let Some(ne) = app.note_edit.as_mut() {
+                            ne.backspace();
+                        }
+                        app.flush_save_active_note(false);
+                    }
+                    '\x1b' => {
+                        app.flush_save_active_note(false);
+                        app.note_edit = None;
+                    }
+                    c if !c.is_control() => {
+                        let mut buf = [0u8; 4];
+                        let s = c.encode_utf8(&mut buf);
+                        if let Some(ne) = app.note_edit.as_mut() {
+                            ne.insert_str(s);
+                        }
+                        app.flush_save_active_note(false);
+                    }
+                    _ => {}
+                }
+                app.apply_region_and_draw(false);
+            } else if app.todo_input_mode {
                 match ch {
                     '\r' => {
                         let txt = app.todo_input_buf.trim().to_string();
@@ -2146,7 +2737,37 @@ unsafe extern "system" fn notch_wnd_proc(
             LRESULT(0)
         }
         WM_KEYDOWN => {
-            if wparam.0 == 0x1B {
+            let vk = wparam.0;
+            let ctrl = (GetAsyncKeyState(0x11) as u16 & 0x8000) != 0;
+            if let Some(ne) = app.note_edit.as_mut() {
+                match vk {
+                    0x1B => {
+                        app.flush_save_active_note(false);
+                        app.note_edit = None;
+                        app.apply_region_and_draw(false);
+                        return LRESULT(0);
+                    }
+                    0x25 => ne.cursor_char = ne.cursor_char.saturating_sub(1), // Left
+                    0x27 => ne.cursor_char = (ne.cursor_char + 1).min(ne.focused_len()), // Right
+                    0x24 => ne.cursor_char = 0, // Home
+                    0x23 => ne.cursor_char = ne.focused_len(), // End
+                    0x2E => {
+                        ne.delete_fwd();
+                        app.flush_save_active_note(false);
+                    }
+                    0x56 if ctrl => {
+                        if let Some(clip) = get_clipboard_text() {
+                            let clean = clip.replace("\r\n", "\n");
+                            ne.insert_str(&clean);
+                            app.flush_save_active_note(true);
+                        }
+                    }
+                    _ => {}
+                }
+                app.apply_region_and_draw(false);
+                return LRESULT(0);
+            }
+            if vk == 0x1B {
                 app.expanded = false;
                 app.pinned_open = false;
                 app.ask_typing = false;
