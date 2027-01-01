@@ -741,6 +741,19 @@ impl WindowSurface {
         }
     }
 
+    pub fn fill_radial_glow(&self, cx: f32, cy: f32, rx: f32, ry: f32, stops: &[GradStop]) {
+        if let Some(b) = self.radial_gradient_brush(cx, cy, rx, ry, stops) {
+            let el = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: rx,
+                radiusY: ry,
+            };
+            unsafe {
+                self.dc.FillEllipse(&el, &b);
+            }
+        }
+    }
+
     pub fn dashed_stroke_style(
         &self,
         gfx: &GfxContext,
@@ -1226,6 +1239,107 @@ impl WindowSurface {
         let p = progress.clamp(0.0, 1.0);
         if p > 0.002 {
             self.draw_arc(gfx, cx, cy, radius, -90.0, 359.8 * p, stroke, fg, true);
+        }
+    }
+
+    pub fn draw_arc_grad(
+        &self,
+        gfx: &GfxContext,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        start_deg: f32,
+        sweep_deg: f32,
+        stroke: f32,
+        stops: &[GradStop],
+        round_cap: bool,
+    ) {
+        if sweep_deg.abs() < 0.2 {
+            return;
+        }
+        let sweep = sweep_deg.clamp(-359.8, 359.8);
+        let a0 = start_deg.to_radians();
+        let a1 = (start_deg + sweep).to_radians();
+        let p0 = D2D_POINT_2F {
+            x: cx + radius * a0.cos(),
+            y: cy + radius * a0.sin(),
+        };
+        let p1 = D2D_POINT_2F {
+            x: cx + radius * a1.cos(),
+            y: cy + radius * a1.sin(),
+        };
+        let large_arc = if sweep.abs() > 180.0 {
+            D2D1_ARC_SIZE_LARGE
+        } else {
+            D2D1_ARC_SIZE_SMALL
+        };
+        let dir = if sweep >= 0.0 {
+            D2D1_SWEEP_DIRECTION_CLOCKWISE
+        } else {
+            D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+        };
+        unsafe {
+            let Ok(geom) = gfx.d2d_factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = geom.Open() else { return };
+            sink.BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: p1,
+                size: D2D_SIZE_F {
+                    width: radius,
+                    height: radius,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: dir,
+                arcSize: large_arc,
+            });
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            if sink.Close().is_err() {
+                return;
+            }
+            if let Some(b) = self.linear_gradient_brush(cx - radius, cy - radius, cx + radius, cy + radius, stops) {
+                let st = if round_cap { self.round_stroke_style(gfx) } else { None };
+                self.dc.DrawGeometry(&geom, &b, stroke, st.as_ref());
+            }
+        }
+    }
+
+    pub fn draw_ring_grad(
+        &self,
+        gfx: &GfxContext,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        progress: f32,
+        stroke: f32,
+        bg: Color,
+        stops: &[GradStop],
+    ) {
+        if let Some(b) = self.brush(bg) {
+            let el = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: radius,
+                radiusY: radius,
+            };
+            unsafe {
+                self.dc.DrawEllipse(&el, &b, stroke, None);
+            }
+        }
+        let p = progress.clamp(0.0, 1.0);
+        if p >= 0.995 {
+            if let Some(b) = self.linear_gradient_brush(cx - radius, cy - radius, cx + radius, cy + radius, stops) {
+                let el = D2D1_ELLIPSE {
+                    point: D2D_POINT_2F { x: cx, y: cy },
+                    radiusX: radius,
+                    radiusY: radius,
+                };
+                unsafe {
+                    self.dc.DrawEllipse(&el, &b, stroke, None);
+                }
+            }
+        } else if p > 0.002 {
+            self.draw_arc_grad(gfx, cx, cy, radius, -90.0, 359.8 * p, stroke, stops, true);
         }
     }
 

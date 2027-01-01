@@ -32,6 +32,7 @@ mod todo;
 mod tour;
 mod translate;
 mod tray;
+mod updater;
 mod water;
 mod widgets;
 

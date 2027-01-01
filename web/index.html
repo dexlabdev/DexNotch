@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DexNotch — The notch Windows never had</title>
+  <meta name="description" content="Open-source living notch for Windows: synced lyrics, glowing status rings, Ask AI, Google Calendar, Pomodoro, notes, hydration, prayer times, file shelf & automatic OTA updates. 100% free." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="nav-wrap">
+    <nav class="nav">
+      <a class="brand" href="#top">
+        <span class="brand-ring" aria-hidden="true"></span>
+        <span>DexNotch</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#pro-free">All Pro Free</a>
+        <a href="#updates">On-Air Updates</a>
+        <a href="https://github.com/dexlabdev/DexNotch" target="_blank" rel="noopener">GitHub</a>
+      </div>
+      <a class="nav-cta" id="nav-download" href="https://github.com/dexlabdev/DexNotch/releases/latest">Download .exe</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="release-pill">
+        <span class="pulse-dot"></span>
+        <span id="hero-version">v0.1.0 · Open Source · All Pro Features Free</span>
+      </div>
+      <h1>The notch<br/>Windows never had.</h1>
+      <p class="hero-sub">
+        Music, synced lyrics, glowing status rings, answers, screen OCR, Google Calendar and your day — in a quiet living notch at the top of your screen.
+      </p>
+      <div class="hero-actions">
+        <a class="btn-primary" id="hero-download" href="https://github.com/dexlabdev/DexNotch/releases/latest">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span id="hero-dl-label">Download DexNotch (.exe)</span>
+        </a>
+        <a class="btn-secondary" href="https://github.com/dexlabdev/DexNotch" target="_blank" rel="noopener">
+          View Source on GitHub
+        </a>
+      </div>
+      <p class="hero-meta" id="hero-meta">Windows 10 / 11 (64-bit) · Direct native Direct2D binary · Automatic OTA updates</p>
+
+      <!-- Interactive Living Notch Preview -->
+      <div class="stage">
+        <div class="stage-bar">
+          <div class="stage-tabs" role="tablist" aria-label="Notch modes">
+            <button class="stage-tab active" data-mode="closed">Idle Pill</button>
+            <button class="stage-tab" data-mode="music">Music &amp; Lyrics</button>
+            <button class="stage-tab" data-mode="pomo">Pomodoro</button>
+            <button class="stage-tab" data-mode="todo">To-do</button>
+            <button class="stage-tab" data-mode="notes">Notes</button>
+            <button class="stage-tab" data-mode="ask">Ask AI</button>
+          </div>
+          <div class="theme-switch" aria-label="Theme">
+            <button class="theme-chip active" data-theme="obsidian">Obsidian</button>
+            <button class="theme-chip" data-theme="glass">Glass</button>
+            <button class="theme-chip" data-theme="graphite">Graphite</button>
+          </div>
+        </div>
+
+        <div class="desktop-bezel theme-obsidian" id="demo-bezel">
+          <div class="notch-shell mode-closed" id="notch-sim">
+            <!-- Closed Pill View -->
+            <div class="view view-closed">
+              <span class="status-ring-glow" id="sim-ring-mode"></span>
+              <span class="closed-clock" id="sim-clock">03:46</span>
+              <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            </div>
+
+            <!-- Expanded View -->
+            <div class="view view-open">
+              <div class="open-head">
+                <div class="open-title" id="sim-title">Pomodoro</div>
+                <div class="open-right">
+                  <span class="open-clock" id="sim-open-clock">03:46</span>
+                  <span class="status-ring-glow sm"></span>
+                </div>
+              </div>
+              <div class="open-body" id="sim-body"></div>
+
+              <!-- 1:1 Bottom Hover Pill Bar -->
+              <div class="bottom-dock-wrap">
+                <div class="dock-pill" id="dock-pill">
+                  <button class="dock-btn" data-go="music" data-color="#ff375f" title="Music">♪</button>
+                  <button class="dock-btn active" data-go="pomo" data-color="#9b5de5" title="Pomodoro">⏱</button>
+                  <button class="dock-btn" data-go="notes" data-color="#facc15" title="Notes">▤</button>
+                  <button class="dock-btn" data-go="todo" data-color="#30c759" title="To-do">✓</button>
+                  <button class="dock-btn" data-go="ask" data-color="#a855f7" title="Ask AI">✦</button>
+                  <span class="dock-sep"></span>
+                  <button class="dock-btn" data-go="closed" data-color="#60a5fa" title="Collapse">⚙</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="bezel-hint">Interactive preview — click pages above or hover icons in the grey dock pill</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="sec-head">
+        <h2>Rests quietly at the top.<br/>Opens the moment you need it.</h2>
+        <p>Built in native Rust + Direct2D with spring animations, zero Electron overhead, and every Pro tool unlocked out of the box.</p>
+      </div>
+
+      <div class="grid">
+        <article class="card card-wide">
+          <div class="card-tag rose">Music &amp; Synced Lyrics</div>
+          <h3>The player you already use — with rolling lyrics &amp; playlist opener</h3>
+          <p>Works with Spotify, YouTube Music, Apple Music, Brave, Chrome, and any Windows SMTC source. Pulls time-synced LRCLIB lyrics with line-by-line roll animation inside the pill, an expanded split lyrics panel, and a detached desktop Lyric Card — plus one-click Playlist Opener right from cover art.</p>
+        </article>
+
+        <article class="card">
+          <div class="card-tag violet">Status Ring Halo</div>
+          <h3>Glowing circle next to the clock</h3>
+          <p>Choose Pomodoro, Water Hydration, or Today’s Tasks as your ambient gradient status halo right beside the notch clock — closed or open.</p>
+        </article>
+
+        <article class="card">
+          <div class="card-tag green">To-do &amp; Calendar</div>
+          <h3>Daily tasks &amp; month view</h3>
+          <p>Schedule timed tasks with snoozeable reminders, recurring daily routines, interactive Week/Month calendar, and live Google Calendar (.ics) events.</p>
+        </article>
+
+        <article class="card">
+          <div class="card-tag amber">Notes &amp; Screen OCR</div>
+          <h3>Fast notch notes &amp; capture</h3>
+          <p>Pin color-coded checklist notes, pop out floating cards, rewrite with AI, or grab text off any window via native Windows Screen OCR.</p>
+        </article>
+
+        <article class="card">
+          <div class="card-tag blue">Pomodoro &amp; Water</div>
+          <h3>Deep work &amp; hydration</h3>
+          <p>1–4 focus rounds with Long Break scheduling, ambient gradient header halo, sound alerts, and custom daily hydration goals.</p>
+        </article>
+
+        <article class="card">
+          <div class="card-tag orange">Shelf, Clipboard &amp; HUD</div>
+          <h3>Drag &amp; drop anything</h3>
+          <p>Drop files into the notch shelf to hold while switching apps, search clipboard history, and see clean volume, brightness, Bluetooth &amp; battery pills.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section pro-band" id="pro-free">
+      <div class="pro-inner">
+        <div>
+          <div class="release-pill"><span class="pulse-dot blue"></span><span>100% Free &amp; Open Source</span></div>
+          <h2>Every Pro feature,<br/>unlocked forever.</h2>
+          <p>No subscriptions, no locked settings tabs, no license wall. Ask DexNotch AI (Gemini / Groq / OpenAI), Translate, Widgets, Floating Lyric Card, Google Calendar, Prayer Times, Custom Themes, and multi-monitor scaling are all enabled for everyone under the MIT License.</p>
+        </div>
+        <ul class="check-list">
+          <li><span>✓</span> Ask DexNotch AI + instant math &amp; FX converter</li>
+          <li><span>✓</span> Selection AI popup across any Windows app</li>
+          <li><span>✓</span> Floating Lyrics Card + inline split lyrics</li>
+          <li><span>✓</span> Obsidian Black, Translucent Glass &amp; Graphite themes</li>
+          <li><span>✓</span> Google Calendar agenda + 9 unlockable widgets</li>
+          <li><span>✓</span> Unlimited Notes, Checklists &amp; Windows OCR</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section" id="updates">
+      <div class="update-card">
+        <div>
+          <div class="card-tag blue">On-Air OTA Updates</div>
+          <h2>Always on the latest build</h2>
+          <p id="ota-notes">DexNotch checks this Vercel endpoint quietly in the background and flashes the blue dot in Settings → About when a new build drops. One click downloads, verifies SHA-256, swaps cleanly, and restarts.</p>
+        </div>
+        <div class="ota-right">
+          <div class="ota-ver-row">
+            <span>Latest release</span>
+            <strong id="ota-version">v0.1.0</strong>
+          </div>
+          <div class="ota-ver-row">
+            <span>Manifest endpoint</span>
+            <code>/version.json</code>
+          </div>
+          <a class="btn-primary full" id="ota-download" href="https://github.com/dexlabdev/DexNotch/releases/latest">Download Latest Installer (.exe)</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>DexNotch · Open-Source MIT License · Built by DexLab</span>
+    <div>
+      <a href="/version.json">OTA Manifest</a>
+      <a href="https://github.com/dexlabdev/DexNotch" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

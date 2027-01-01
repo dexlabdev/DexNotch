@@ -41,9 +41,10 @@ impl Default for MediaSnapshot {
 
 impl MediaSnapshot {
     pub fn estimated_pos_ms(&self) -> i64 {
-        if self.playing && self.dur_ms > 0 {
+        if self.playing {
             let elapsed = self.updated_at.elapsed().as_millis() as i64;
-            (self.pos_ms + elapsed).min(self.dur_ms)
+            let pos = self.pos_ms + elapsed;
+            if self.dur_ms > 0 { pos.min(self.dur_ms) } else { pos }
         } else {
             self.pos_ms
         }
@@ -62,6 +63,11 @@ pub enum MediaCommand {
 pub struct MediaService {
     pub state: Arc<Mutex<MediaSnapshot>>,
     last_art_key: String,
+    last_tl_key: String,
+    last_raw_pos_ms: i64,
+    last_playing: bool,
+    anchor_pos_ms: i64,
+    anchor_at: Instant,
 }
 
 impl MediaService {
@@ -69,6 +75,56 @@ impl MediaService {
         Self {
             state: Arc::new(Mutex::new(MediaSnapshot::default())),
             last_art_key: String::new(),
+            last_tl_key: String::new(),
+            last_raw_pos_ms: -1,
+            last_playing: false,
+            anchor_pos_ms: 0,
+            anchor_at: Instant::now(),
+        }
+    }
+
+    pub fn friendly_source_name(app_id: &str) -> &'static str {
+        let lower = app_id.to_ascii_lowercase();
+        if lower.contains("spotify") {
+            "Spotify"
+        } else if lower.contains("ytmusic") || lower.contains("youtube") {
+            "YouTube Music"
+        } else if lower.contains("applemusic") || lower.contains("itunes") {
+            "Apple Music"
+        } else if lower.contains("msedge") {
+            "Edge"
+        } else if lower.contains("chrome") {
+            "Chrome"
+        } else if lower.contains("firefox") {
+            "Firefox"
+        } else if lower.contains("zunemusic") || lower.contains("mediaplayer") {
+            "Media Player"
+        } else if lower.contains("tidal") {
+            "TIDAL"
+        } else if lower.contains("foobar") {
+            "foobar2000"
+        } else if lower.contains("vlc") {
+            "VLC"
+        } else {
+            "Playlist"
+        }
+    }
+
+    pub fn open_media_or_playlist(app_id: &str, custom_url: &str) {
+        let custom = custom_url.trim();
+        if !custom.is_empty() {
+            crate::system::open_target(custom);
+            return;
+        }
+        let lower = app_id.to_ascii_lowercase();
+        if lower.contains("spotify") {
+            crate::system::open_target("spotify:collection:tracks");
+        } else if lower.contains("applemusic") || lower.contains("itunes") {
+            crate::system::open_target("https://music.apple.com/library/playlists");
+        } else if lower.contains("chrome") || lower.contains("msedge") || lower.contains("firefox") || lower.contains("youtube") {
+            crate::system::open_target("https://music.youtube.com/library/playlists");
+        } else {
+            crate::system::open_target("https://open.spotify.com/collection/tracks");
         }
     }
 
@@ -146,6 +202,46 @@ impl MediaService {
             }
         }
 
+        let now = Instant::now();
+        let tl_key = format!("{}|{}|{}", title, artist, album);
+        let track_changed = tl_key != self.last_tl_key;
+        if track_changed {
+            self.last_tl_key = tl_key;
+            self.last_raw_pos_ms = pos_ms;
+            self.last_playing = playing;
+            self.anchor_pos_ms = pos_ms;
+            self.anchor_at = now;
+        } else if playing != self.last_playing {
+            // Transitioning play<->pause: snapshot elapsed cleanly before updating anchor.
+            let prev_est = if self.last_playing {
+                let p = self.anchor_pos_ms + now.duration_since(self.anchor_at).as_millis() as i64;
+                if dur_ms > 0 { p.min(dur_ms) } else { p }
+            } else {
+                self.anchor_pos_ms
+            };
+            self.last_playing = playing;
+            let raw_moved = (pos_ms - self.last_raw_pos_ms).abs() > 800;
+            self.last_raw_pos_ms = pos_ms;
+            self.anchor_pos_ms = if pos_ms > 0 && raw_moved { pos_ms } else { prev_est.max(pos_ms) };
+            self.anchor_at = now;
+        } else if playing {
+            // Keep smooth monotonic clock when SMTC Position stalls between periodic pushes.
+            let est = self.anchor_pos_ms + now.duration_since(self.anchor_at).as_millis() as i64;
+            let raw_changed = pos_ms != self.last_raw_pos_ms;
+            let seek_jump = raw_changed && (pos_ms - est).abs() > 1800;
+            if raw_changed {
+                self.last_raw_pos_ms = pos_ms;
+                if seek_jump || pos_ms > est {
+                    self.anchor_pos_ms = pos_ms;
+                    self.anchor_at = now;
+                }
+            }
+        } else if pos_ms != self.last_raw_pos_ms {
+            self.last_raw_pos_ms = pos_ms;
+            self.anchor_pos_ms = pos_ms;
+            self.anchor_at = now;
+        }
+
         if let Ok(mut st) = self.state.lock() {
             st.active = !title.is_empty() || playing;
             st.playing = playing;
@@ -153,9 +249,9 @@ impl MediaService {
             st.artist = artist;
             st.album = album;
             st.app_id = app_id;
-            st.pos_ms = pos_ms;
+            st.pos_ms = self.anchor_pos_ms;
             st.dur_ms = dur_ms;
-            st.updated_at = Instant::now();
+            st.updated_at = self.anchor_at;
             if let Some((bytes, hash)) = new_art {
                 st.art_bytes = bytes;
                 st.art_hash = hash;
@@ -165,12 +261,26 @@ impl MediaService {
 
     pub fn send_command(cmd: MediaCommand) {
         std::thread::spawn(move || {
+            let hr = unsafe {
+                windows::Win32::System::Com::CoInitializeEx(
+                    None,
+                    windows::Win32::System::Com::COINIT_MULTITHREADED,
+                )
+            };
+            let _uninit = hr == windows::Win32::Foundation::S_OK
+                || hr == windows::Win32::Foundation::S_FALSE;
             let Ok(mgr) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
                 .and_then(|op| op.get())
             else {
+                if _uninit {
+                    unsafe { windows::Win32::System::Com::CoUninitialize(); }
+                }
                 return;
             };
             let Ok(session) = mgr.GetCurrentSession() else {
+                if _uninit {
+                    unsafe { windows::Win32::System::Com::CoUninitialize(); }
+                }
                 return;
             };
             match cmd {
@@ -191,15 +301,29 @@ impl MediaService {
                     let _ = session.TryChangePlaybackPositionAsync(ticks).and_then(|op| op.get());
                 }
             }
+            if _uninit {
+                unsafe { windows::Win32::System::Com::CoUninitialize(); }
+            }
         });
     }
 }
 
 pub fn spawn_media_poller(state: Arc<Mutex<MediaSnapshot>>) {
     std::thread::spawn(move || {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
+            );
+        }
         let mut svc = MediaService {
             state,
             last_art_key: String::new(),
+            last_tl_key: String::new(),
+            last_raw_pos_ms: -1,
+            last_playing: false,
+            anchor_pos_ms: 0,
+            anchor_at: Instant::now(),
         };
         loop {
             svc.poll();

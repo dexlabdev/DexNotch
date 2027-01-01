@@ -3,7 +3,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::ask::AskState;
 use crate::clipboard::ClipboardHistory;
-use crate::config::{AiProvider, PageId, Settings};
+use crate::config::{AiProvider, PageId, Settings, StatusRingMode};
 use crate::gcal::{local_today_ymd, weekday_of, GcalState};
 use crate::gfx::{
     Color, FontWeight, GfxContext, GradStop, NotchMetrics, TextAlign, WindowSurface,
@@ -46,6 +46,9 @@ pub enum PageAction {
     MediaToggleMute,
     ToggleLyricsSplit,
     ToggleLyricCard,
+    OpenPlaylist,
+    CycleStatusRing,
+    PomoSelectPhase(usize),
     ClearNotifs,
     TodoToggle(u64),
     TodoDelete(u64),
@@ -277,6 +280,180 @@ pub fn draw_bottom_wave(
     surf.fill_round_rect_grad(m.x, y_top, m.w, wave_h, 0.0, m.x, y_top, m.x, y_bot, &fade_stops);
 }
 
+/// Draws Nusa's luminous multi-stop radial glow halo + glowing progress ring + bright tip orb.
+pub fn draw_glowing_status_ring(
+    surf: &WindowSurface,
+    gfx: &GfxContext,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    stroke: f32,
+    progress: f32,
+    primary: Color,
+    secondary: Color,
+    anim_time: f32,
+    active_pulse: bool,
+    glow_scale: f32,
+) {
+    let pulse = if active_pulse {
+        0.86 + 0.14 * (anim_time * 2.4).sin()
+    } else {
+        0.78 + 0.08 * (anim_time * 1.4).sin()
+    };
+    let glow_r = (radius * 2.45 * glow_scale).max(radius + 11.0);
+    let halo_alpha = if active_pulse { 0.44 * pulse } else { 0.30 * pulse };
+    let mid_col = primary.lerp(secondary, 0.5);
+    // Soft ambient radial halo + subtle center luminance matching Nusa's status ring
+    let stops = [
+        GradStop { pos: 0.00, color: mid_col.with_alpha(halo_alpha * 0.34) },
+        GradStop { pos: 0.36, color: primary.with_alpha(halo_alpha * 0.56) },
+        GradStop { pos: 0.64, color: secondary.with_alpha(halo_alpha * 0.24) },
+        GradStop { pos: 1.00, color: secondary.with_alpha(0.0) },
+    ];
+    surf.fill_radial_glow(cx, cy, glow_r, glow_r, &stops);
+
+    let ring_stops = [
+        GradStop { pos: 0.0, color: primary },
+        GradStop { pos: 1.0, color: secondary },
+    ];
+    let track = mid_col.with_alpha(0.18);
+    let p = progress.clamp(0.0, 1.0);
+
+    if p > 0.002 {
+        let is_complete = p >= 0.995;
+        let sweep = if is_complete { 359.8 } else { 359.8 * p };
+        let soft_stops = [
+            GradStop { pos: 0.0, color: primary.with_alpha(if active_pulse { 0.28 * pulse } else { 0.18 * pulse }) },
+            GradStop { pos: 1.0, color: secondary.with_alpha(if active_pulse { 0.28 * pulse } else { 0.18 * pulse }) },
+        ];
+        // Soft bloom stroke beneath crisp gradient core
+        if is_complete {
+            surf.draw_ring_grad(gfx, cx, cy, radius, 1.0, stroke * 2.1, track, &soft_stops);
+        } else {
+            surf.draw_arc_grad(gfx, cx, cy, radius, -90.0, sweep, stroke * 2.1, &soft_stops, true);
+        }
+        surf.draw_ring_grad(gfx, cx, cy, radius, p, stroke, track, &ring_stops);
+
+        // Subtle luminous leading bead ONLY while actively counting partial progress
+        if !is_complete && active_pulse {
+            let head_rad = (-90.0 + sweep).to_radians();
+            let hx = cx + radius * head_rad.cos();
+            let hy = cy + radius * head_rad.sin();
+            let orb_r = (stroke * 1.9).max(3.6);
+            let orb_stops = [
+                GradStop { pos: 0.0, color: Color::rgba(255, 255, 255, 0.78) },
+                GradStop { pos: 0.5, color: secondary.with_alpha(0.32) },
+                GradStop { pos: 1.0, color: secondary.with_alpha(0.0) },
+            ];
+            surf.fill_radial_glow(hx, hy, orb_r, orb_r, &orb_stops);
+        }
+    } else {
+        surf.draw_ring(gfx, cx, cy, radius, 0.0, stroke, track, primary);
+    }
+}
+
+pub fn draw_active_status_ring(
+    surf: &WindowSurface,
+    gfx: &GfxContext,
+    settings: &Settings,
+    pomo: &Pomodoro,
+    water: &WaterTracker,
+    todo: &TodoStore,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    stroke: f32,
+    anim_time: f32,
+    glow_scale: f32,
+) {
+    match settings.status_ring {
+        StatusRingMode::Pomodoro => {
+            let (prim, sec) = match pomo.phase {
+                PomoPhase::Focus => (Color::rgb(186, 76, 255), Color::rgb(88, 122, 255)),
+                PomoPhase::ShortBreak => (Color::rgb(52, 211, 153), Color::rgb(16, 185, 129)),
+                PomoPhase::LongBreak => (Color::rgb(56, 189, 248), Color::rgb(37, 99, 235)),
+            };
+            let prog = if pomo.running || pomo.remaining < pomo.total {
+                (1.0 - pomo.progress()).clamp(0.04, 0.994)
+            } else {
+                1.0
+            };
+            draw_glowing_status_ring(
+                surf,
+                gfx,
+                cx,
+                cy,
+                radius,
+                stroke,
+                prog,
+                prim,
+                sec,
+                anim_time,
+                pomo.running,
+                glow_scale,
+            );
+        }
+        StatusRingMode::Water => {
+            let sky = Color::rgb(56, 189, 248);
+            let deep = Color::rgb(10, 132, 255);
+            let prog = if water.taken_ml == 0 {
+                1.0
+            } else {
+                water.progress().clamp(0.08, 1.0)
+            };
+            draw_glowing_status_ring(
+                surf,
+                gfx,
+                cx,
+                cy,
+                radius,
+                stroke,
+                prog,
+                sky,
+                deep,
+                anim_time,
+                water.taken_ml > 0 && water.taken_ml < water.goal_ml,
+                glow_scale,
+            );
+        }
+        StatusRingMode::Todo => {
+            let lime = Color::rgb(74, 222, 128);
+            let emerald = Color::rgb(16, 185, 129);
+            let total = todo.today_tasks().len();
+            let done = todo.done_today_count();
+            let prog = if total == 0 {
+                1.0
+            } else {
+                (done as f32 / total as f32).clamp(0.08, 1.0)
+            };
+            draw_glowing_status_ring(
+                surf,
+                gfx,
+                cx,
+                cy,
+                radius,
+                stroke,
+                prog,
+                lime,
+                emerald,
+                anim_time,
+                total > 0 && done > 0 && done < total,
+                glow_scale,
+            );
+        }
+        StatusRingMode::Off => {}
+    }
+}
+
+pub fn draw_playlist_icon(surf: &WindowSurface, gfx: &GfxContext, cx: f32, cy: f32, col: Color) {
+    // Clean 3-bar playlist stack + small play glyph on bottom-right
+    surf.draw_line(cx - 5.5, cy - 3.6, cx + 4.5, cy - 3.6, 1.35, col);
+    surf.draw_line(cx - 5.5, cy - 0.1, cx + 4.5, cy - 0.1, 1.35, col);
+    surf.draw_line(cx - 5.5, cy + 3.4, cx + 0.5, cy + 3.4, 1.35, col);
+    let tri = [(cx + 2.2, cy + 1.5), (cx + 2.2, cy + 5.7), (cx + 6.0, cy + 3.6)];
+    surf.fill_polygon(gfx, &tri, col);
+}
+
 fn draw_open_header(
     ctx: &PageRenderCtx,
     ox: f32,
@@ -327,37 +504,63 @@ fn draw_open_header(
     }
 
     if show_clock_bars {
-        let st = unsafe { GetLocalTime() };
-        let clk = format!("{:02}:{:02}", st.wHour, st.wMinute);
-        let clk_w = 48.0;
-        let eq_cx = inner_right - 40.9; // Matches 408 - 40.9 = 367.1 in 420 frame
-        let clk_right = eq_cx - 12.0;
-        ctx.surf.draw_text(
-            ctx.gfx,
-            &clk,
-            clk_right - clk_w,
-            oy + 15.0,
-            clk_w,
-            24.0,
-            14.0,
-            FontWeight::Bold,
-            TextAlign::Right,
-            Color::rgb(255, 255, 255),
-            false,
-        );
-        draw_eq_bars(
-            ctx.surf,
-            eq_cx,
-            oy + 27.0,
-            ctx.media.active && ctx.media.playing,
-            ctx.anim_time,
-            1.0,
-        );
-        // Clicking the top-right status clock/bars opens Settings
+        let is_playing = ctx.media.active && ctx.media.playing;
+        let has_ring = ctx.settings.status_ring != StatusRingMode::Off;
+        let eq_cx = inner_right - 34.0;
+        let (ring_cx, clk_right) = match (is_playing, has_ring) {
+            (true, true) => (Some(eq_cx - 24.0), eq_cx - 39.0),
+            (false, true) => (Some(eq_cx - 4.0), eq_cx - 19.0),
+            (_, false) => (None, eq_cx - 16.0),
+        };
+        if ctx.settings.show_clock {
+            let st = unsafe { GetLocalTime() };
+            let clk = format!("{:02}:{:02}", st.wHour, st.wMinute);
+            let clk_w = 48.0;
+            ctx.surf.draw_text(
+                ctx.gfx,
+                &clk,
+                clk_right - clk_w,
+                oy + 15.0,
+                clk_w,
+                24.0,
+                14.0,
+                FontWeight::Bold,
+                TextAlign::Right,
+                Color::rgb(255, 255, 255),
+                false,
+            );
+        }
+        if let Some(rcx) = ring_cx {
+            draw_active_status_ring(
+                ctx.surf,
+                ctx.gfx,
+                ctx.settings,
+                ctx.pomo,
+                ctx.water,
+                ctx.todo,
+                rcx,
+                oy + 27.0,
+                7.8,
+                2.3,
+                ctx.anim_time,
+                1.0,
+            );
+        }
+        if is_playing || !has_ring {
+            draw_eq_bars(
+                ctx.surf,
+                if has_ring { eq_cx } else { eq_cx - 4.0 },
+                oy + 27.0,
+                is_playing,
+                ctx.anim_time,
+                1.0,
+            );
+        }
+        // Clicking the top-right status clock/ring opens Settings
         hits.push(HitZone {
-            x: clk_right - 36.0,
+            x: clk_right - 44.0,
             y: oy + 10.0,
-            w: 66.0,
+            w: 88.0,
             h: 32.0,
             action: PageAction::OpenSettings,
         });
@@ -569,14 +772,16 @@ pub fn draw_notch_chrome_nav(
         }
     }
 
-    // 1:1 Real Nusa morphing dropped icon pill strip (`0x1400F8AA4..0x1400F9180`)
+    // 1:1 Real Nusa morphing dark-grey bottom pill dock: monochrome silver by default, colored ONLY when active or hovered, + | Settings gear
     if t > 0.01 && !pages.is_empty() {
-        let n = pages.len() as f32;
-        let full_w = n * 28.0 + 16.0;
+        let pitch = 21.0;
+        let pad_x = 11.0;
+        let sep_gap = 12.0; // space for | divider + gear icon
+        let full_w = pages.len() as f32 * pitch + sep_gap + 22.0 + pad_x * 2.0 - 8.0;
         let bar_w = total_dots_w + (full_w - total_dots_w) * t;
-        let bar_h = 26.0 * t;
+        let bar_h = 24.0 * t;
         let bar_x = center_x - bar_w * 0.5;
-        let bar_cy = oy + bh - 17.5;
+        let bar_cy = oy + bh - 17.0;
         let bar_y = bar_cy - bar_h * 0.5;
 
         ctx.surf.fill_round_rect(
@@ -585,7 +790,7 @@ pub fn draw_notch_chrome_nav(
             bar_w,
             bar_h,
             bar_h * 0.5,
-            Color::rgba(255, 255, 255, 0.075 * t),
+            Color::rgba(28, 30, 35, 0.94 * t),
         );
         ctx.surf.stroke_round_rect(
             bar_x,
@@ -593,45 +798,87 @@ pub fn draw_notch_chrome_nav(
             bar_w,
             bar_h,
             bar_h * 0.5,
-            0.75,
-            Color::rgba(255, 255, 255, 0.14 * t),
+            0.8,
+            Color::rgba(255, 255, 255, 0.09 * t),
         );
 
-        let icons_w = n * 28.0;
-        let ix0 = center_x - icons_w * 0.5 + 14.0;
+        let icons_start = bar_x + pad_x + 6.0;
         let mut hovered_tip: Option<(f32, &str, Color)> = None;
         for (idx, &p) in pages.iter().enumerate() {
-            let ix = ix0 + idx as f32 * 28.0;
+            let ix = icons_start + idx as f32 * pitch;
             let is_cur = p == active;
-            let hov = (ctx.cursor_dp.0 - ix).abs() <= 14.0
-                && (ctx.cursor_dp.1 - bar_cy).abs() <= 20.0;
-            let col = page_accent_color(p);
-            if is_cur || hov {
-                ctx.surf.fill_circle(
-                    ix,
-                    bar_cy,
-                    10.5 * t,
-                    col.with_alpha((if hov { 0.30 } else { 0.18 }) * t),
-                );
+            let hov = (ctx.cursor_dp.0 - ix).abs() <= pitch * 0.5
+                && (ctx.cursor_dp.1 - bar_cy).abs() <= 16.0;
+            let accent = page_accent_color(p);
+            if hov {
+                let halo_r = 11.5 * t;
+                let hstops = [
+                    GradStop { pos: 0.0, color: accent.with_alpha(0.30 * t) },
+                    GradStop { pos: 1.0, color: accent.with_alpha(0.0) },
+                ];
+                ctx.surf.fill_radial_glow(ix, bar_cy, halo_r, halo_r, &hstops);
             }
-            let sc = (if hov { 1.18 } else if is_cur { 1.08 } else { 0.94 }) * t.clamp(0.4, 1.0);
-            let icon_col = if hov || is_cur {
-                col.with_alpha(0.98 * t)
+            let sc = (if hov { 1.14 } else if is_cur { 1.04 } else { 0.92 }) * t.clamp(0.4, 1.0);
+            let icon_col = if is_cur || hov {
+                accent.with_alpha(t)
             } else {
-                col.with_alpha(0.76 * t)
+                Color::rgba(255, 255, 255, 0.54 * t)
             };
             draw_page_dot_icon(ctx.surf, ctx.gfx, p, ix, bar_cy, sc, icon_col);
             if hov {
-                hovered_tip = Some((ix, p.label(), col));
+                hovered_tip = Some((ix, p.label(), accent));
             }
             hits.push(HitZone {
-                x: ix - 14.0,
-                y: bar_cy - 14.0,
-                w: 28.0,
-                h: 28.0,
+                x: ix - pitch * 0.5,
+                y: bar_cy - 13.0,
+                w: pitch,
+                h: 26.0,
                 action: PageAction::SwitchPage(p),
             });
         }
+
+        // Thin vertical separator + Settings gear icon inside the right end of the pill
+        let div_x = icons_start + pages.len() as f32 * pitch - 3.5;
+        ctx.surf.draw_line(
+            div_x,
+            bar_cy - 5.5 * t,
+            div_x,
+            bar_cy + 5.5 * t,
+            0.85,
+            Color::rgba(255, 255, 255, 0.14 * t),
+        );
+        let gear_x = div_x + 12.5;
+        let g_hov = (ctx.cursor_dp.0 - gear_x).abs() <= 11.0
+            && (ctx.cursor_dp.1 - bar_cy).abs() <= 16.0;
+        let g_col = if g_hov {
+            Color::rgba(96, 165, 250, t)
+        } else {
+            Color::rgba(255, 255, 255, 0.54 * t)
+        };
+        let gs = (if g_hov { 1.12 } else { 0.94 }) * t.clamp(0.4, 1.0);
+        ctx.surf.stroke_circle(gear_x, bar_cy, 3.0 * gs, 1.3 * gs, g_col);
+        for gi in 0..6 {
+            let ang = (gi as f32) * std::f32::consts::TAU / 6.0;
+            ctx.surf.draw_line(
+                gear_x + 3.4 * gs * ang.cos(),
+                bar_cy + 3.4 * gs * ang.sin(),
+                gear_x + 4.8 * gs * ang.cos(),
+                bar_cy + 4.8 * gs * ang.sin(),
+                1.3 * gs,
+                g_col,
+            );
+        }
+        if g_hov {
+            hovered_tip = Some((gear_x, "Settings", Color::rgb(96, 165, 250)));
+        }
+        hits.push(HitZone {
+            x: gear_x - 11.0,
+            y: bar_cy - 13.0,
+            w: 22.0,
+            h: 26.0,
+            action: PageAction::OpenSettings,
+        });
+
         if let Some((hx, lbl, col)) = hovered_tip {
             if t > 0.45 {
                 let lw = (ctx.gfx.measure_text_width(lbl, 9.5, FontWeight::SemiBold) + 14.0).max(46.0);
@@ -873,17 +1120,30 @@ fn draw_player(
         } else {
             "Nothing playing"
         };
+        let src_lbl = crate::media::MediaService::friendly_source_name(&ctx.media.app_id);
         let sub = if ctx.media.active {
-            if ctx.media.album.is_empty() {
-                ctx.media.artist.clone()
-            } else if ctx.media.artist.is_empty() {
+            if !ctx.media.artist.is_empty() {
+                if !ctx.media.app_id.is_empty() {
+                    format!("{} · {}", ctx.media.artist, src_lbl)
+                } else {
+                    ctx.media.artist.clone()
+                }
+            } else if !ctx.media.album.is_empty() {
                 ctx.media.album.clone()
             } else {
-                format!("{} · {}", ctx.media.artist, ctx.media.album)
+                src_lbl.to_string()
             }
         } else {
-            "Play music in Spotify, YouTube, or any media app".to_string()
+            "Play Spotify, YouTube Music, or click artwork for Playlists".to_string()
         };
+
+        hits.push(HitZone {
+            x: ax,
+            y: ay,
+            w: 66.0,
+            h: 66.0,
+            action: PageAction::OpenPlaylist,
+        });
 
         ctx.surf.draw_text(
             ctx.gfx,
@@ -965,20 +1225,36 @@ fn draw_player(
         });
 
         let cy = oy + 138.0;
-        draw_lyrics_bubble_icon(ctx.surf, ctx.gfx, ox + 75.0, cy, false);
-        hits.push(HitZone { x: ox + 57.0, y: cy - 16.0, w: 36.0, h: 32.0, action: PageAction::ToggleLyricsSplit });
+        let pl_hov = (ctx.cursor_dp.0 - (ox + 56.0)).abs() < 15.0 && (ctx.cursor_dp.1 - cy).abs() < 15.0;
+        if pl_hov {
+            ctx.surf.fill_circle(ox + 56.0, cy, 13.0, Color::rgba(255, 255, 255, 0.12));
+        }
+        draw_playlist_icon(
+            ctx.surf,
+            ctx.gfx,
+            ox + 56.0,
+            cy,
+            Color::rgba(255, 255, 255, if pl_hov { 0.98 } else { 0.62 }),
+        );
+        hits.push(HitZone { x: ox + 40.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::OpenPlaylist });
 
-        draw_double_skip_icon(ctx.surf, ctx.gfx, ox + 146.0, cy, false);
-        hits.push(HitZone { x: ox + 128.0, y: cy - 16.0, w: 36.0, h: 32.0, action: PageAction::MediaPrev });
+        draw_lyrics_bubble_icon(ctx.surf, ctx.gfx, ox + 92.0, cy, false);
+        hits.push(HitZone { x: ox + 75.0, y: cy - 16.0, w: 34.0, h: 32.0, action: PageAction::ToggleLyricsSplit });
+
+        draw_double_skip_icon(ctx.surf, ctx.gfx, ox + 152.0, cy, false);
+        hits.push(HitZone { x: ox + 134.0, y: cy - 16.0, w: 36.0, h: 32.0, action: PageAction::MediaPrev });
 
         draw_play_pause_icon(ctx.surf, ctx.gfx, ox + 210.0, cy, ctx.media.playing);
         hits.push(HitZone { x: ox + 190.0, y: cy - 18.0, w: 40.0, h: 36.0, action: PageAction::MediaToggle });
 
-        draw_double_skip_icon(ctx.surf, ctx.gfx, ox + 274.0, cy, true);
-        hits.push(HitZone { x: ox + 256.0, y: cy - 16.0, w: 36.0, h: 32.0, action: PageAction::MediaNext });
+        draw_double_skip_icon(ctx.surf, ctx.gfx, ox + 268.0, cy, true);
+        hits.push(HitZone { x: ox + 250.0, y: cy - 16.0, w: 36.0, h: 32.0, action: PageAction::MediaNext });
 
-        draw_speaker_icon(ctx.surf, ctx.gfx, ox + 366.0, cy);
-        hits.push(HitZone { x: ox + 348.0, y: cy - 16.0, w: 36.0, h: 32.0, action: PageAction::MediaToggleMute });
+        draw_popout_card_icon(ctx.surf, ox + 328.0, cy, ctx.lyric_card_open);
+        hits.push(HitZone { x: ox + 312.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::ToggleLyricCard });
+
+        draw_speaker_icon(ctx.surf, ctx.gfx, ox + 364.0, cy);
+        hits.push(HitZone { x: ox + 347.0, y: cy - 16.0, w: 34.0, h: 32.0, action: PageAction::MediaToggleMute });
     } else {
         // Music + Split Lyrics (dynamically sized 520..688x172 coordinate frame) with tuned ambient glow
         let ox = cx - bw * 0.5;
@@ -1034,12 +1310,26 @@ fn draw_player(
             );
         }
 
+        hits.push(HitZone {
+            x: ax,
+            y: ay,
+            w: 66.0,
+            h: 66.0,
+            action: PageAction::OpenPlaylist,
+        });
+
         let title = if ctx.media.active && !ctx.media.title.is_empty() {
             ctx.media.title.as_str()
         } else {
             "Nothing playing"
         };
-        let sub = if !ctx.media.artist.is_empty() { &ctx.media.artist } else { "No artist" };
+        let sub = if !ctx.media.artist.is_empty() {
+            &ctx.media.artist
+        } else if !ctx.media.app_id.is_empty() {
+            crate::media::MediaService::friendly_source_name(&ctx.media.app_id)
+        } else {
+            "No artist"
+        };
 
         ctx.surf.draw_text(
             ctx.gfx,
@@ -1121,17 +1411,30 @@ fn draw_player(
         });
 
         let cy = oy + 138.0;
-        draw_lyrics_bubble_icon(ctx.surf, ctx.gfx, ox + 53.0, cy, true);
-        hits.push(HitZone { x: ox + 36.0, y: cy - 16.0, w: 34.0, h: 32.0, action: PageAction::ToggleLyricsSplit });
+        let spl_hov = (ctx.cursor_dp.0 - (ox + 53.0)).abs() < 15.0 && (ctx.cursor_dp.1 - cy).abs() < 15.0;
+        if spl_hov {
+            ctx.surf.fill_circle(ox + 53.0, cy, 12.5, Color::rgba(255, 255, 255, 0.12));
+        }
+        draw_playlist_icon(
+            ctx.surf,
+            ctx.gfx,
+            ox + 53.0,
+            cy,
+            Color::rgba(255, 255, 255, if spl_hov { 0.98 } else { 0.65 }),
+        );
+        hits.push(HitZone { x: ox + 37.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::OpenPlaylist });
 
-        draw_double_skip_icon(ctx.surf, ctx.gfx, ox + 87.0, cy, false);
-        hits.push(HitZone { x: ox + 71.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::MediaPrev });
+        draw_double_skip_icon(ctx.surf, ctx.gfx, ox + 91.0, cy, false);
+        hits.push(HitZone { x: ox + 75.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::MediaPrev });
 
-        draw_play_pause_icon(ctx.surf, ctx.gfx, ox + 131.0, cy, ctx.media.playing);
-        hits.push(HitZone { x: ox + 113.0, y: cy - 18.0, w: 36.0, h: 36.0, action: PageAction::MediaToggle });
+        draw_play_pause_icon(ctx.surf, ctx.gfx, ox + 129.0, cy, ctx.media.playing);
+        hits.push(HitZone { x: ox + 111.0, y: cy - 18.0, w: 36.0, h: 36.0, action: PageAction::MediaToggle });
 
-        draw_double_skip_icon(ctx.surf, ctx.gfx, ox + 175.0, cy, true);
-        hits.push(HitZone { x: ox + 159.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::MediaNext });
+        draw_double_skip_icon(ctx.surf, ctx.gfx, ox + 167.0, cy, true);
+        hits.push(HitZone { x: ox + 151.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::MediaNext });
+
+        draw_lyrics_bubble_icon(ctx.surf, ctx.gfx, ox + 205.0, cy, true);
+        hits.push(HitZone { x: ox + 189.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::ToggleLyricsSplit });
 
         // Divider + right panel synced lyrics + floating lyric card popout button
         ctx.surf.draw_line(
@@ -1267,55 +1570,35 @@ fn draw_player(
 // =========================================================================
 
 fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
-    let purple = Color::rgb(104, 104, 254);
-    draw_open_header(ctx, ox, oy, ox + 408.0, "Pomodoro", "", purple, true, hits);
+    let (ring_prim, ring_sec) = match ctx.pomo.phase {
+        PomoPhase::Focus => (Color::rgb(174, 78, 255), Color::rgb(90, 118, 255)),
+        PomoPhase::ShortBreak => (Color::rgb(34, 211, 138), Color::rgb(16, 185, 129)),
+        PomoPhase::LongBreak => (Color::rgb(56, 189, 248), Color::rgb(59, 130, 246)),
+    };
+    draw_open_header(ctx, ox, oy, ox + 408.0, "Pomodoro", "", ring_prim, true, hits);
 
-    // Center divider
+    // Subtle vertical separator between left timer and right controls (1:1 Nusa Pomodoro)
     ctx.surf.draw_line(
-        ox + 196.0,
-        oy + 52.0,
-        ox + 196.0,
-        oy + 146.0,
+        ox + 190.0,
+        oy + 50.0,
+        ox + 190.0,
+        oy + 144.0,
         0.7,
-        Color::rgba(255, 255, 255, 0.12),
+        Color::rgba(255, 255, 255, 0.10),
     );
 
-    // Left column
     let lx = ox + 44.0;
     let phase_sub = match ctx.pomo.phase {
         PomoPhase::Focus => format!("Focus · {} of 4", ctx.pomo.round),
-        PomoPhase::ShortBreak => format!("Short break · {} of 4", ctx.pomo.round),
+        PomoPhase::ShortBreak => format!("Break · {} of 4", ctx.pomo.round),
         PomoPhase::LongBreak => "Long break".into(),
     };
-    ctx.surf.draw_text(
-        ctx.gfx,
-        &phase_sub,
-        lx,
-        oy + 48.0,
-        142.0,
-        16.0,
-        10.5,
-        FontWeight::Regular,
-        TextAlign::Left,
-        Color::rgba(255, 255, 255, 0.50),
-        false,
-    );
-    ctx.surf.draw_text(
-        ctx.gfx,
-        &ctx.pomo.formatted_remaining(),
-        lx,
-        oy + 64.0,
-        146.0,
-        44.0,
-        34.0,
-        FontWeight::Bold,
-        TextAlign::Left,
-        Color::rgb(255, 255, 255),
-        false,
-    );
-
-    let total_mins = (ctx.pomo.total.as_secs() / 60).max(1);
-    let dur_lbl = format!("{} min", total_mins);
+    let dur_min = match ctx.pomo.phase {
+        PomoPhase::Focus => ctx.settings.focus_min,
+        PomoPhase::ShortBreak => ctx.settings.short_break_min,
+        PomoPhase::LongBreak => ctx.settings.long_break_min,
+    };
+    let dur_lbl = format!("{} min", dur_min);
     let state_lbl = if ctx.pomo.running {
         "Running"
     } else if ctx.pomo.remaining < ctx.pomo.total {
@@ -1323,59 +1606,118 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
     } else {
         "Ready"
     };
+
+    ctx.surf.draw_text(
+        ctx.gfx,
+        &phase_sub,
+        lx,
+        oy + 50.0,
+        136.0,
+        16.0,
+        10.5,
+        FontWeight::Regular,
+        TextAlign::Left,
+        Color::rgba(255, 255, 255, 0.54),
+        false,
+    );
+    ctx.surf.draw_text(
+        ctx.gfx,
+        &ctx.pomo.formatted_remaining(),
+        lx,
+        oy + 65.0,
+        136.0,
+        36.0,
+        31.0,
+        FontWeight::Bold,
+        TextAlign::Left,
+        Color::rgb(255, 255, 255),
+        false,
+    );
+    let dur_w = ctx.gfx.measure_text_width(&dur_lbl, 11.5, FontWeight::SemiBold);
     ctx.surf.draw_text(
         ctx.gfx,
         &dur_lbl,
         lx,
-        oy + 114.0,
-        54.0,
-        18.0,
-        12.5,
-        FontWeight::Regular,
+        oy + 106.0,
+        dur_w + 4.0,
+        16.0,
+        11.5,
+        FontWeight::SemiBold,
         TextAlign::Left,
-        Color::rgba(255, 255, 255, 0.88),
+        Color::rgb(255, 255, 255),
         false,
     );
     ctx.surf.draw_text(
         ctx.gfx,
         state_lbl,
-        lx + 46.0,
-        oy + 114.0,
-        90.0,
-        18.0,
-        12.5,
+        lx + dur_w + 7.0,
+        oy + 106.0,
+        66.0,
+        16.0,
+        11.5,
         FontWeight::SemiBold,
         TextAlign::Left,
-        Color::rgb(122, 116, 255),
+        ring_prim.lerp(Color::rgb(255, 255, 255), 0.16),
         false,
     );
 
-    let bar_w = 136.0;
-    ctx.surf.fill_round_rect(lx, oy + 141.0, bar_w, 2.5, 1.25, Color::rgba(255, 255, 255, 0.14));
-    let p = ctx.pomo.progress();
-    if p > 0.005 {
-        ctx.surf.fill_round_rect(lx, oy + 141.0, (bar_w * p).max(4.0), 2.5, 1.25, purple);
+    // Slim horizontal progress track
+    let bar_w = 114.0;
+    let bar_y = oy + 128.0;
+    ctx.surf.fill_round_rect(lx, bar_y, bar_w, 3.6, 1.8, Color::rgba(255, 255, 255, 0.12));
+    let p_elapsed = ctx.pomo.progress().clamp(0.0, 1.0);
+    if p_elapsed > 0.005 {
+        let fw = (bar_w * p_elapsed).max(6.0);
+        ctx.surf.fill_round_rect_grad(
+            lx,
+            bar_y,
+            fw,
+            3.6,
+            1.8,
+            lx,
+            bar_y,
+            lx + fw,
+            bar_y,
+            &[
+                GradStop { pos: 0.0, color: ring_sec },
+                GradStop { pos: 1.0, color: ring_prim },
+            ],
+        );
     }
 
     // Right column
-    let rx = ox + 214.0;
+    let rx = ox + 206.0;
     ctx.surf.draw_text(
         ctx.gfx,
         "This round",
         rx,
-        oy + 52.0,
+        oy + 50.0,
         74.0,
         18.0,
         10.5,
         FontWeight::Regular,
         TextAlign::Left,
-        Color::rgba(255, 255, 255, 0.50),
+        Color::rgba(255, 255, 255, 0.54),
         false,
     );
 
-    let start_x = ox + 284.0;
-    let start_y = oy + 48.0;
-    ctx.surf.fill_round_rect(start_x, start_y, 64.0, 25.0, 12.5, purple);
+    let start_x = ox + 282.0;
+    let start_y = oy + 46.0;
+    ctx.surf.fill_round_rect_grad(
+        start_x,
+        start_y,
+        64.0,
+        25.0,
+        12.5,
+        start_x,
+        start_y,
+        start_x + 64.0,
+        start_y + 25.0,
+        &[
+            GradStop { pos: 0.0, color: ring_sec },
+            GradStop { pos: 1.0, color: ring_prim },
+        ],
+    );
     ctx.surf.draw_text(
         ctx.gfx,
         if ctx.pomo.running {
@@ -1404,19 +1746,29 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
     });
 
     // Reset button
-    let res_cx = ox + 365.0;
-    let res_cy = oy + 60.5;
+    let res_cx = ox + 364.0;
+    let res_cy = oy + 58.5;
     ctx.surf.fill_circle(res_cx, res_cy, 12.5, Color::rgba(255, 255, 255, 0.09));
     ctx.surf.draw_arc(
         ctx.gfx,
         res_cx,
         res_cy,
         4.8,
-        -45.0,
-        280.0,
+        -125.0,
+        275.0,
         1.5,
-        Color::rgba(255, 255, 255, 0.85),
+        Color::rgba(255, 255, 255, 0.88),
         true,
+    );
+    // Tiny counter-clockwise arrow tip on left side of reset arc
+    ctx.surf.fill_polygon(
+        ctx.gfx,
+        &[
+            (res_cx - 5.2, res_cy - 3.6),
+            (res_cx - 1.8, res_cy - 4.8),
+            (res_cx - 2.6, res_cy - 1.3),
+        ],
+        Color::rgba(255, 255, 255, 0.88),
     );
     hits.push(HitZone {
         x: res_cx - 13.0,
@@ -1426,23 +1778,40 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
         action: PageAction::PomoReset,
     });
 
-    // 5 round segments: 1, 2, 3, 4, Long (clicking jumps phase via PomoSkip)
+    // 5 round segments: 1, 2, 3, 4, Long
     let seg_w = [26.0_f32, 26.0, 26.0, 26.0, 22.0];
     let labels = ["1", "2", "3", "4", "Long"];
     let mut sx = rx;
-    let sy = oy + 98.0;
+    let sy = oy + 88.0;
     for i in 0..5 {
         let w = seg_w[i];
         let active = (i < 4 && ctx.pomo.phase == PomoPhase::Focus && ctx.pomo.round as usize == i + 1)
             || (i == 4 && ctx.pomo.phase == PomoPhase::LongBreak);
         let done = (i as u32 + 1) < ctx.pomo.round && i < 4;
-        let col = if active || done { purple } else { Color::rgba(255, 255, 255, 0.16) };
-        ctx.surf.fill_round_rect(sx, sy, w, 4.5, 2.25, col);
+        if active || done {
+            ctx.surf.fill_round_rect_grad(
+                sx,
+                sy,
+                w,
+                4.5,
+                2.25,
+                sx,
+                sy,
+                sx + w,
+                sy,
+                &[
+                    GradStop { pos: 0.0, color: ring_sec },
+                    GradStop { pos: 1.0, color: ring_prim },
+                ],
+            );
+        } else {
+            ctx.surf.fill_round_rect(sx, sy, w, 4.5, 2.25, Color::rgba(255, 255, 255, 0.16));
+        }
         ctx.surf.draw_text(
             ctx.gfx,
             labels[i],
             sx - 2.0,
-            sy + 8.0,
+            sy + 8.5,
             w + 4.0,
             14.0,
             9.5,
@@ -1454,15 +1823,15 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
         if i < 4 {
             ctx.surf.fill_circle(sx + w + 4.0, sy + 2.25, 1.4, Color::rgba(255, 255, 255, 0.35));
         }
+        hits.push(HitZone {
+            x: sx - 1.0,
+            y: sy - 6.0,
+            w: w + 6.0,
+            h: 26.0,
+            action: if i == 4 { PageAction::PomoSelectPhase(2) } else { PageAction::PomoSkip },
+        });
         sx += w + 8.0;
     }
-    hits.push(HitZone {
-        x: rx,
-        y: sy - 6.0,
-        w: 162.0,
-        h: 28.0,
-        action: PageAction::PomoSkip,
-    });
 
     let round_total_min = ctx.settings.focus_min * 4
         + ctx.settings.short_break_min * 3
@@ -1471,21 +1840,58 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
         "{} h {} min · {} sessions",
         round_total_min / 60,
         round_total_min % 60,
-        ctx.pomo.today_sessions.max(4)
+        ctx.pomo.today_sessions.max(4),
     );
     ctx.surf.draw_text(
         ctx.gfx,
         &sum_lbl,
         rx,
-        oy + 132.0,
-        168.0,
-        16.0,
-        10.0,
+        oy + 116.0,
+        175.0,
+        15.0,
+        9.6,
         FontWeight::Regular,
         TextAlign::Left,
-        Color::rgba(255, 255, 255, 0.45),
+        Color::rgba(255, 255, 255, 0.50),
         false,
     );
+    // Clean subtle mode switcher: Focus | Short | Long
+    for (pi, (plbl, pidx)) in [("Focus", 0_usize), ("Short", 1), ("Long", 2)].iter().enumerate() {
+        let px_b = rx + pi as f32 * 48.0;
+        let py_b = oy + 133.5;
+        let is_cur = matches!(
+            (pidx, ctx.pomo.phase),
+            (0, PomoPhase::Focus) | (1, PomoPhase::ShortBreak) | (2, PomoPhase::LongBreak)
+        );
+        ctx.surf.fill_round_rect(
+            px_b,
+            py_b,
+            44.0,
+            15.0,
+            7.5,
+            if is_cur { ring_sec.with_alpha(0.22) } else { Color::rgba(255, 255, 255, 0.05) },
+        );
+        ctx.surf.draw_text(
+            ctx.gfx,
+            plbl,
+            px_b,
+            py_b,
+            44.0,
+            15.0,
+            8.5,
+            if is_cur { FontWeight::SemiBold } else { FontWeight::Regular },
+            TextAlign::Center,
+            if is_cur { Color::rgb(255, 255, 255) } else { Color::rgba(255, 255, 255, 0.45) },
+            false,
+        );
+        hits.push(HitZone {
+            x: px_b,
+            y: py_b,
+            w: 44.0,
+            h: 15.0,
+            action: PageAction::PomoSelectPhase(*pidx),
+        });
+    }
 }
 
 // =========================================================================
@@ -1690,15 +2096,19 @@ fn draw_water(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
     if !ctx.water_chart_mode {
         let rcx = ox + 292.0;
         let rcy = oy + 100.0;
-        ctx.surf.draw_ring(
+        draw_glowing_status_ring(
+            ctx.surf,
             ctx.gfx,
             rcx,
             rcy,
-            32.0,
-            ctx.water.progress(),
-            5.8,
-            Color::rgba(22, 54, 88, 0.72),
+            32.5,
+            5.2,
+            ctx.water.progress().max(0.03),
             sky,
+            Color::rgb(10, 132, 255),
+            ctx.anim_time,
+            ctx.water.taken_ml > 0,
+            1.10,
         );
         ctx.surf.draw_text(
             ctx.gfx,
@@ -2069,22 +2479,44 @@ fn draw_todo(
             green,
             false,
         );
-        let st = unsafe { GetLocalTime() };
-        let clk = format!("{:02}:{:02}", st.wHour, st.wMinute);
-        ctx.surf.draw_text(
-            ctx.gfx,
-            &clk,
-            ox + 286.0,
-            oy + 15.0,
-            48.0,
-            24.0,
-            14.0,
-            FontWeight::Bold,
-            TextAlign::Right,
-            Color::rgb(255, 255, 255),
-            false,
-        );
-        draw_eq_bars(ctx.surf, ox + 350.0, oy + 27.0, ctx.media.active && ctx.media.playing, ctx.anim_time, 1.0);
+        if ctx.settings.show_clock {
+            let st = unsafe { GetLocalTime() };
+            let clk = format!("{:02}:{:02}", st.wHour, st.wMinute);
+            ctx.surf.draw_text(
+                ctx.gfx,
+                &clk,
+                ox + 286.0,
+                oy + 15.0,
+                48.0,
+                24.0,
+                14.0,
+                FontWeight::Bold,
+                TextAlign::Right,
+                Color::rgb(255, 255, 255),
+                false,
+            );
+        }
+        let is_playing = ctx.media.active && ctx.media.playing;
+        if is_playing {
+            draw_eq_bars(ctx.surf, ox + 350.0, oy + 27.0, true, ctx.anim_time, 1.0);
+        } else if ctx.settings.status_ring != StatusRingMode::Off {
+            draw_active_status_ring(
+                ctx.surf,
+                ctx.gfx,
+                ctx.settings,
+                ctx.pomo,
+                ctx.water,
+                ctx.todo,
+                ox + 350.0,
+                oy + 27.0,
+                8.0,
+                2.3,
+                ctx.anim_time,
+                1.0,
+            );
+        } else {
+            draw_eq_bars(ctx.surf, ox + 350.0, oy + 27.0, false, ctx.anim_time, 1.0);
+        }
         hits.push(HitZone {
             x: ox + 300.0,
             y: oy + 10.0,

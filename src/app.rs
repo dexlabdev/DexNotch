@@ -23,12 +23,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::app_anim::{nusa_springs, smoothstep, SpringVal};
 use crate::app_pages::{
-    draw_bottom_wave, draw_eq_bars, draw_expanded_page, draw_notch_chrome_nav, draw_water_drop,
-    HitZone, NoteEditorView, PageAction, PageRenderCtx,
+    draw_active_status_ring, draw_bottom_wave, draw_eq_bars, draw_expanded_page,
+    draw_notch_chrome_nav, draw_water_drop, HitZone, NoteEditorView, PageAction, PageRenderCtx,
 };
 use crate::ask::{ask_submit, call_ai, save_and_verify_key, AskState};
 use crate::clipboard::ClipboardHistory;
-use crate::config::{data_dir, NotchStyle, NotchTheme, PageId, Settings, APP_VERSION};
+use crate::config::{data_dir, NotchStyle, NotchTheme, PageId, Settings, StatusRingMode, APP_VERSION};
 use crate::fx::{refresh_rates_async, try_eval_currency, try_eval_quick, FxRates};
 use crate::gcal::{connect_and_sync, sync_now, GcalState};
 use crate::gfx::{
@@ -39,7 +39,7 @@ use crate::headset::{spawn_bluetooth_watcher, BluetoothEvent};
 use crate::hotkey::{register_all, unregister_all, HK_ID_ASK, HK_ID_NOTE, HK_ID_OCR, HK_ID_SEL};
 use crate::hud::{HudKind, HudTracker};
 use crate::lcard::LyricCard;
-use crate::lyrics::{request_lyrics, LyricsState};
+use crate::lyrics::{normalize_track_artist, request_lyrics_with_dur, LyricsState};
 use crate::media::{spawn_media_poller, MediaCommand, MediaService, MediaSnapshot};
 use crate::noteed::{NoteEditorAction, NoteEditorWindow};
 use crate::notes::NotesStore;
@@ -65,6 +65,7 @@ use crate::tray::{
     CMD_THEME_DARK, CMD_THEME_GLASS, CMD_THEME_GRAPHITE, CMD_THEME_GREY, CMD_THEME_MIDNIGHT,
     CMD_TOUR, WM_TRAY_ICON,
 };
+use crate::updater::{check_updates_async, install_update_async, UpdateState};
 use crate::water::WaterTracker;
 use crate::widgets::{refresh_weather_async, WeatherState, WIDGET_CATALOG};
 
@@ -194,6 +195,7 @@ pub struct DexNotchApp {
     pub ask: Arc<Mutex<AskState>>,
     pub sel_ask: Arc<Mutex<SelAskState>>,
     pub ocr_res: Arc<Mutex<OcrResultState>>,
+    pub updater: Arc<Mutex<UpdateState>>,
     pub drop_queue: DropQueue,
     pub drop_hovering: Arc<AtomicBool>,
     pub _drop_target: Option<IDropTarget>,
@@ -339,6 +341,11 @@ impl DexNotchApp {
                 a.refresh_key_status();
             }
 
+            let updater = Arc::new(Mutex::new(UpdateState::default()));
+            if settings.auto_update_check {
+                check_updates_async(updater.clone(), settings.update_url.clone(), true);
+            }
+
             if settings.prayer_location == "auto" {
                 refresh_location_async(prayer.clone(), settings.prayer_method, settings.prayer_adj);
             } else {
@@ -406,6 +413,7 @@ impl DexNotchApp {
                 ask,
                 sel_ask: Arc::new(Mutex::new(SelAskState::default())),
                 ocr_res: Arc::new(Mutex::new(OcrResultState::default())),
+                updater,
                 drop_queue,
                 drop_hovering,
                 _drop_target: drop_target,
@@ -605,7 +613,7 @@ impl DexNotchApp {
             return (310.0, 60.0, floating, floating);
         }
         let media = self.media.lock().map(|m| m.clone()).unwrap_or_default();
-        if media.active && !self.settings.minimal {
+        if media.active && media.playing && !self.settings.minimal {
             if self.settings.lyrics && media.playing && !self.closed_lyr_curr.is_empty() {
                 let lw = self.gfx.measure_text_width(&self.closed_lyr_curr, 12.0, FontWeight::SemiBold);
                 let pw = (lw + 92.0).clamp(320.0, 560.0);
@@ -714,13 +722,14 @@ impl DexNotchApp {
         let mut glow_moving = false;
 
         if self.settings.lyrics {
-            let (title, artist, pos, active, playing, art_hash, art_bytes) = self
+            let (title, artist, pos, dur_ms, active, playing, art_hash, art_bytes) = self
                 .media
                 .lock()
                 .map(|m| (
                     m.title.clone(),
                     m.artist.clone(),
                     m.estimated_pos_ms(),
+                    m.dur_ms,
                     m.active,
                     m.playing,
                     m.art_hash,
@@ -728,7 +737,7 @@ impl DexNotchApp {
                 ))
                 .unwrap_or_default();
             if active && !title.is_empty() {
-                request_lyrics(self.lyrics.clone(), title.clone(), artist.clone());
+                request_lyrics_with_dur(self.lyrics.clone(), title.clone(), artist.clone(), dur_ms);
                 if let Ok(lyr) = self.lyrics.lock() {
                     let cur = lyr.current_line(pos, self.settings.lyrics_earlier);
                     if let Some((idx, line_txt)) = cur {
@@ -747,7 +756,15 @@ impl DexNotchApp {
                             }
                             self.closed_lyr_idx = Some(idx);
                         }
-                    } else if lyr.lines.is_empty() {
+                    } else if !lyr.lines.is_empty() {
+                        // In intro before lines[0].time_ms: show clean first-line preview in split view,
+                        // and keep closed pill showing normalized song title/artist without jumping.
+                        self.lyr_spring.target = 0.0;
+                        self.closed_lyr_idx = None;
+                        self.closed_lyr_curr.clear();
+                        self.closed_lyr_prev.clear();
+                        self.active_split_lyr_line = format!("♪ {}", lyr.lines[0].text.trim());
+                    } else {
                         self.closed_lyr_idx = None;
                         self.closed_lyr_curr.clear();
                         self.closed_lyr_prev.clear();
@@ -756,10 +773,13 @@ impl DexNotchApp {
 
                     if let Some(lc) = self.lyric_card.as_mut() {
                         if lc.visible {
+                            let (ct, ca) = normalize_track_artist(&title, &artist);
+                            let disp_t = if ct.is_empty() { &title } else { &ct };
+                            let disp_a = if ca.is_empty() { &artist } else { &ca };
                             lc.update_synced(
                                 &self.gfx,
-                                &title,
-                                &artist,
+                                disp_t,
+                                disp_a,
                                 art_hash,
                                 &art_bytes,
                                 &lyr.lines,
@@ -929,9 +949,7 @@ impl DexNotchApp {
 
         if let Some(sw) = self.settings_win.as_mut() {
             if sw.visible {
-                let has_key = self.ask.lock().map(|a| a.has_key).unwrap_or(false);
-                let cal_ok = self.gcal.lock().map(|g| g.connected).unwrap_or(false);
-                sw.draw(&self.gfx, &self.settings, &self.monitors, has_key, cal_ok, self.water.goal_ml);
+                self.sync_and_draw_settings(false);
             }
         }
         if let Some(tw) = self.tour_win.as_mut() {
@@ -973,9 +991,9 @@ impl DexNotchApp {
         self.dots_hover = self.expanded
             && self.settings.page_icons
             && !self.is_ask_overlay_active()
-            && (dx - cx).abs() <= 165.0
-            && dy >= m.y + m.h - if self.dots_hover { 46.0 } else { 22.0 }
-            && dy <= m.y + m.h + 8.0;
+            && (dx - cx).abs() <= 170.0
+            && dy >= m.y + m.h - if self.dots_hover { 46.0 } else { 24.0 }
+            && dy <= m.y + m.h + 10.0;
         let inside = rect_contains(
             m.x - m.ear - 6.0,
             (m.y - 4.0).max(0.0),
@@ -1392,7 +1410,7 @@ impl DexNotchApp {
         let cy = py + ph * 0.5;
         let media = self.media.lock().ok().map(|m| m.clone()).unwrap_or_default();
 
-        if media.active && !self.settings.minimal {
+        if media.active && media.playing && !self.settings.minimal {
             // Album-art ambient glow along the lower 88% of minimized notch (`drawPill` / `pamb`)
             let pill_glow = [
                 GradStop { pos: 0.0, color: self.art_glow_cur.with_alpha(0.0) },
@@ -1469,63 +1487,89 @@ impl DexNotchApp {
                 return;
             }
 
-            let wing_a = smoothstep(260.0, 355.0, pw);
-            let clk_left = px + pw * 0.5 - 30.0;
-            let clk_right = px + pw * 0.5 + 30.0;
-            let title_x = ax + art_s + 8.0;
-            let title_w = (clk_left - 6.0 - title_x).max(0.0);
-            if wing_a > 0.02 && title_w > 18.0 {
-                self.surface.draw_text(
-                    &self.gfx,
-                    &media.title,
-                    title_x,
-                    py,
-                    title_w,
-                    ph,
-                    11.5,
-                    FontWeight::SemiBold,
-                    TextAlign::Left,
-                    Color::rgba(255, 255, 255, wing_a),
-                    false,
-                );
+            let (clean_title, clean_artist) = normalize_track_artist(&media.title, &media.artist);
+            let show_title = if clean_title.is_empty() { &media.title } else { &clean_title };
+            let show_artist = if clean_artist.is_empty() { &media.artist } else { &clean_artist };
+            let has_ring_while_music = self.pomo.running && self.settings.status_ring != StatusRingMode::Off;
+            let right_reserve = if has_ring_while_music { 52.0 } else { 32.0 };
+            let wing_a = smoothstep(145.0, 210.0, pw);
+            let title_x = ax + art_s + 9.0;
+            let avail_w = (px + pw - right_reserve - title_x).max(0.0);
+
+            if wing_a > 0.02 && avail_w > 24.0 {
+                let single_lbl = if !show_artist.is_empty() {
+                    format!("{}  ·  {}", show_title, show_artist)
+                } else {
+                    show_title.to_string()
+                };
+                let tw = self.gfx.measure_text_width(show_title, 11.5, FontWeight::SemiBold);
+                if show_artist.is_empty() || avail_w < tw + 46.0 {
+                    self.surface.draw_text(
+                        &self.gfx,
+                        &single_lbl,
+                        title_x,
+                        py,
+                        avail_w,
+                        ph,
+                        11.5,
+                        FontWeight::SemiBold,
+                        TextAlign::Left,
+                        Color::rgba(255, 255, 255, 0.94 * wing_a),
+                        false,
+                    );
+                } else {
+                    let t_draw_w = tw.min(avail_w * 0.62);
+                    self.surface.draw_text(
+                        &self.gfx,
+                        show_title,
+                        title_x,
+                        py,
+                        t_draw_w,
+                        ph,
+                        11.5,
+                        FontWeight::SemiBold,
+                        TextAlign::Left,
+                        Color::rgba(255, 255, 255, 0.96 * wing_a),
+                        false,
+                    );
+                    let sep_x = title_x + t_draw_w + 5.0;
+                    let art_w = (px + pw - right_reserve - sep_x).max(0.0);
+                    if art_w > 18.0 {
+                        let a_lbl = format!("·  {}", show_artist);
+                        self.surface.draw_text(
+                            &self.gfx,
+                            &a_lbl,
+                            sep_x,
+                            py,
+                            art_w,
+                            ph,
+                            10.8,
+                            FontWeight::Regular,
+                            TextAlign::Left,
+                            Color::rgba(255, 255, 255, 0.50 * wing_a),
+                            false,
+                        );
+                    }
+                }
             }
 
-            if self.settings.show_clock {
-                let st = unsafe { GetLocalTime() };
-                let clk = format!("{:02}:{:02}", st.wHour, st.wMinute);
-                self.surface.draw_text(
+            if self.settings.status_ring != StatusRingMode::Off {
+                draw_active_status_ring(
+                    &self.surface,
                     &self.gfx,
-                    &clk,
-                    px + pw * 0.5 - 30.0,
-                    py,
-                    60.0,
-                    ph,
-                    15.0,
-                    FontWeight::Bold,
-                    TextAlign::Center,
-                    Color::rgb(255, 255, 255),
-                    false,
+                    &self.settings,
+                    &self.pomo,
+                    &self.water,
+                    &self.todo,
+                    px + pw - 39.0,
+                    cy,
+                    6.8,
+                    2.0,
+                    anim_time,
+                    0.82,
                 );
             }
-
-            let art_x = clk_right + 6.0;
-            let art_w = (px + pw - 34.0 - art_x).max(0.0);
-            if wing_a > 0.02 && art_w > 18.0 {
-                self.surface.draw_text(
-                    &self.gfx,
-                    &media.artist,
-                    art_x,
-                    py,
-                    art_w,
-                    ph,
-                    10.5,
-                    FontWeight::Regular,
-                    TextAlign::Right,
-                    Color::rgba(255, 255, 255, 0.52 * wing_a),
-                    false,
-                );
-            }
-            draw_eq_bars(&self.surface, px + pw - 20.0, cy, media.playing, anim_time, 0.92);
+            draw_eq_bars(&self.surface, px + pw - 19.0, cy, media.playing, anim_time, 0.92);
             return;
         }
 
@@ -1536,6 +1580,21 @@ impl DexNotchApp {
                 let look = (anim_time * 0.55).sin() * 1.4;
                 self.surface
                     .draw_mascot_eyes(px + pw * 0.5, cy, 20.0, 0.85, blink, look, 0.0, 0.0);
+            } else if self.pomo.running {
+                let rem = self.pomo.formatted_remaining();
+                self.surface.draw_text(
+                    &self.gfx,
+                    &rem,
+                    px + 8.0,
+                    py,
+                    pw - 16.0,
+                    ph,
+                    14.0,
+                    FontWeight::Bold,
+                    TextAlign::Center,
+                    Color::rgb(255, 255, 255),
+                    false,
+                );
             } else if self.settings.show_clock {
                 let st = unsafe { GetLocalTime() };
                 self.surface.draw_text(
@@ -1555,57 +1614,51 @@ impl DexNotchApp {
             return;
         }
 
-        // Left side: Status ring + teardrop (or mascot eyes if status_ring disabled and pet enabled)
-        if self.settings.status_ring {
-            let rx = px + 20.0;
-            if self.pomo.running || self.pomo.phase != PomoPhase::Focus {
-                let purple = Color::rgb(104, 104, 254);
-                self.surface.draw_ring(
-                    &self.gfx,
-                    rx,
-                    cy,
-                    7.5,
-                    self.pomo.progress(),
-                    2.6,
-                    purple.with_alpha(0.26),
-                    purple,
-                );
-            } else if self.water.enabled {
-                let sky = Color::rgb(77, 189, 255);
-                self.surface.draw_ring(
-                    &self.gfx,
-                    rx,
-                    cy,
-                    7.5,
-                    self.water.progress().max(0.06),
-                    2.6,
-                    Color::rgba(22, 66, 110, 0.72),
-                    sky,
-                );
-                draw_water_drop(&self.surface, &self.gfx, rx, cy, 2.8, sky);
-            } else {
-                let green = Color::rgb(48, 199, 89);
-                let total = self.todo.today_tasks().len().max(1) as f32;
-                let done = self.todo.done_today_count() as f32;
-                self.surface.draw_ring(
-                    &self.gfx,
-                    rx,
-                    cy,
-                    7.5,
-                    (done / total).max(0.15),
-                    2.6,
-                    green.with_alpha(0.28),
-                    green,
-                );
-            }
+        // Left side: Glowing gradient status ring (matches Nusa Display -> Ring next to the clock)
+        let rx = px + 21.0;
+        if self.settings.status_ring != StatusRingMode::Off {
+            draw_active_status_ring(
+                &self.surface,
+                &self.gfx,
+                &self.settings,
+                &self.pomo,
+                &self.water,
+                &self.todo,
+                rx,
+                cy,
+                7.6,
+                2.35,
+                anim_time,
+                1.0,
+            );
         } else if self.settings.pet {
             let blink = if (anim_time % 4.5) > 4.36 { 0.16 } else { 1.0 };
             self.surface
                 .draw_mascot_eyes(px + 25.0, cy, 12.0, 0.65, blink, 0.0, 0.0, 0.0);
         }
 
-        // Center clock (`16px Bold` inside `150x30`)
-        if self.settings.show_clock {
+        // Center display: active Pomodoro timer countdown if running, else optional clock or compact mode label
+        if self.pomo.running {
+            let rem = self.pomo.formatted_remaining();
+            let t_col = match self.pomo.phase {
+                PomoPhase::Focus => Color::rgb(255, 224, 230),
+                PomoPhase::ShortBreak => Color::rgb(212, 255, 234),
+                PomoPhase::LongBreak => Color::rgb(212, 240, 255),
+            };
+            self.surface.draw_text(
+                &self.gfx,
+                &rem,
+                px + 32.0,
+                py,
+                pw - 64.0,
+                ph,
+                14.5,
+                FontWeight::Bold,
+                TextAlign::Center,
+                t_col,
+                false,
+            );
+        } else if self.settings.show_clock {
             let st = unsafe { GetLocalTime() };
             let clk = format!("{:02}:{:02}", st.wHour, st.wMinute);
             self.surface.draw_text(
@@ -1619,6 +1672,29 @@ impl DexNotchApp {
                 FontWeight::Bold,
                 TextAlign::Center,
                 Color::rgb(255, 255, 255),
+                false,
+            );
+        } else {
+            let status_txt = match self.settings.status_ring {
+                StatusRingMode::Pomodoro => self.pomo.formatted_remaining(),
+                StatusRingMode::Water => format!("{:.1}L", self.water.taken_ml as f32 / 1000.0),
+                StatusRingMode::Todo => {
+                    let tot = self.todo.today_tasks().len();
+                    format!("{}/{}", self.todo.done_today_count(), tot)
+                }
+                StatusRingMode::Off => "DexNotch".to_string(),
+            };
+            self.surface.draw_text(
+                &self.gfx,
+                &status_txt,
+                px + 32.0,
+                py,
+                pw - 64.0,
+                ph,
+                13.0,
+                FontWeight::SemiBold,
+                TextAlign::Center,
+                Color::rgba(255, 255, 255, 0.88),
                 false,
             );
         }
@@ -2225,6 +2301,34 @@ impl DexNotchApp {
                 self.pinned_open = true;
                 self.expanded = true;
             }
+            PageAction::OpenPlaylist => {
+                let app_id = self.media.lock().map(|m| m.app_id.clone()).unwrap_or_default();
+                MediaService::open_media_or_playlist(&app_id, &self.settings.playlist_url);
+            }
+            PageAction::CycleStatusRing => {
+                let modes = StatusRingMode::all();
+                let idx = modes
+                    .iter()
+                    .position(|&m| m == self.settings.status_ring)
+                    .unwrap_or(0);
+                self.settings.status_ring = modes[(idx + 1) % modes.len()];
+                self.settings.save();
+            }
+            PageAction::PomoSelectPhase(p_idx) => {
+                self.pomo.running = false;
+                self.pomo.phase = match p_idx {
+                    1 => PomoPhase::ShortBreak,
+                    2 => PomoPhase::LongBreak,
+                    _ => PomoPhase::Focus,
+                };
+                let mins = match self.pomo.phase {
+                    PomoPhase::Focus => self.settings.focus_min,
+                    PomoPhase::ShortBreak => self.settings.short_break_min,
+                    PomoPhase::LongBreak => self.settings.long_break_min,
+                };
+                self.pomo.total = Duration::from_secs((mins.max(1) as u64) * 60);
+                self.pomo.remaining = self.pomo.total;
+            }
             PageAction::AskSaveAsNote => {
                 if let Ok(a) = self.ask.lock() {
                     let txt = if self.ask_translate_mode && !a.translated.is_empty() {
@@ -2456,12 +2560,31 @@ impl DexNotchApp {
         }
     }
 
-    fn open_settings(&mut self) {
+    fn sync_and_draw_settings(&mut self, open: bool) {
         let has_key = self.ask.lock().map(|a| a.has_key).unwrap_or(false);
         let cal_ok = self.gcal.lock().map(|g| g.connected).unwrap_or(false);
+        let (has_upd, upd_ver, upd_status) = self
+            .updater
+            .lock()
+            .map(|u| {
+                let ver = u.available_info().map(|i| i.version.clone()).unwrap_or_default();
+                (u.has_update(), ver, u.status_summary())
+            })
+            .unwrap_or((false, String::new(), String::new()));
         if let Some(sw) = self.settings_win.as_mut() {
-            sw.open(&self.gfx, &self.settings, &self.monitors, has_key, cal_ok, self.water.goal_ml);
+            sw.update_has_new = has_upd;
+            sw.update_ver = upd_ver;
+            sw.update_status = upd_status;
+            if open {
+                sw.open(&self.gfx, &self.settings, &self.monitors, has_key, cal_ok, self.water.goal_ml);
+            } else {
+                sw.draw(&self.gfx, &self.settings, &self.monitors, has_key, cal_ok, self.water.goal_ml);
+            }
         }
+    }
+
+    fn open_settings(&mut self) {
+        self.sync_and_draw_settings(true);
     }
 
     fn open_tour(&mut self) {
@@ -2570,13 +2693,19 @@ impl DexNotchApp {
             SettingsAction::OpenDataFolder => {
                 open_target(&data_dir().to_string_lossy());
             }
+            SettingsAction::CheckUpdates => {
+                check_updates_async(self.updater.clone(), self.settings.update_url.clone(), false);
+            }
+            SettingsAction::InstallUpdate => {
+                if let Some(info) = self.updater.lock().ok().and_then(|u| u.available_info().cloned()) {
+                    install_update_async(self.updater.clone(), info, self.hwnd.0 as isize);
+                } else {
+                    check_updates_async(self.updater.clone(), self.settings.update_url.clone(), false);
+                }
+            }
             SettingsAction::None => {}
         }
-        if let Some(sw) = self.settings_win.as_mut() {
-            let has_key = self.ask.lock().map(|a| a.has_key).unwrap_or(false);
-            let cal_ok = self.gcal.lock().map(|g| g.connected).unwrap_or(false);
-            sw.draw(&self.gfx, &self.settings, &self.monitors, has_key, cal_ok, self.water.goal_ml);
-        }
+        self.sync_and_draw_settings(false);
     }
 
     fn handle_tray_cmd(&mut self, cmd: usize) {
@@ -2968,19 +3097,13 @@ unsafe extern "system" fn notch_wnd_proc(
             );
             if let Some(sw) = app.settings_win.as_mut() {
                 sw.hk_errors = errs;
-                let has_key = app.ask.lock().map(|a| a.has_key).unwrap_or(false);
-                let cal_ok = app.gcal.lock().map(|g| g.connected).unwrap_or(false);
-                sw.draw(&app.gfx, &app.settings, &app.monitors, has_key, cal_ok, app.water.goal_ml);
             }
+            app.sync_and_draw_settings(false);
             LRESULT(0)
         }
         x if x == WM_APP + 53 => {
             if wparam.0 == 1 {
-                if let Some(sw) = app.settings_win.as_mut() {
-                    let has_key = app.ask.lock().map(|a| a.has_key).unwrap_or(false);
-                    let cal_ok = app.gcal.lock().map(|g| g.connected).unwrap_or(false);
-                    sw.draw(&app.gfx, &app.settings, &app.monitors, has_key, cal_ok, app.water.goal_ml);
-                }
+                app.sync_and_draw_settings(false);
             } else if let Some(tw) = app.tour_win.as_ref() {
                 tw.draw(&app.gfx, &app.settings);
             }

@@ -15,8 +15,9 @@ Inspired by Nusalabs Nusa Notch, **DexNotch** brings 1:1 living notch physics, p
 
 ## Features
 
-- **Living Notch Physics & Mascot**: 8-substep underdamped spring physics (`110–420` stiffness), adaptive idle status rings (Pomodoro, Water, Todo), 5-bar equalizer, animated cyan-halo mascot eyes, multi-display support, and fullscreen auto-hide.
-- **Music & Synced Lyrics**: Automatic Windows GSMTC media controls (Spotify, YouTube, browsers, etc.), album art, scrubber bar, live synced lyrics from [LRCLIB](https://lrclib.net), split lyrics view (`520x172`), timing offset, and pop-out **Floating Lyric Card** (`380x236`).
+- **Glowing Status Rings & Living Notch Physics**: 8-substep underdamped spring physics (`110–420` stiffness), gradient radial-halo status rings (`Pomodoro`, `Water`, `To-do`, `Off`) beside the clock in both the closed idle/playing pill and expanded page headers, 5-bar equalizer, animated mascot eyes, multi-display support, and fullscreen auto-hide.
+- **Music, Synced Lyrics & Playlist Opener**: Automatic Windows GSMTC media controls (Spotify, YouTube Music, browsers, etc.), album art, scrubber bar, live synced lyrics from [LRCLIB](https://lrclib.net) with automatic retry & track normalization, split lyrics view, timing offset, pop-out **Floating Lyric Card**, and one-click **Playlist Opener**.
+- **Obsidian Settings & On-Air OTA Updates**: Native Settings window (`General` through `HUD & popups` + `About`) with electric-blue toggles and grouped graphite cards, plus background on-air updates via `/version.json` and GitHub Releases (`scripts/release.ps1`).
 - **Today & Notifications**: Live Windows toast notification pill (with optional privacy mode) and Today feed.
 - **To-do & Google Calendar**: Daily, timed, and recurring tasks with snoozeable notch reminders, plus private Google Calendar `.ics` iCal sync with `RRULE` recurrence support.
 - **Notes & Rich Note Editor**: Color-coded pinned notes (`notes.json`), checklist toggling, drag-text-to-note, pop-out editor with inline quick math/currency, and AI writing tools.
@@ -51,6 +52,14 @@ cargo build --release
 ```
 
 The standalone binary is emitted at `target\release\dexnotch.exe`.
+
+## Website & On-Air Updates (Vercel)
+
+The static landing page and OTA update manifest live in [`web/`](web/):
+
+- Deploy `web/` to Vercel (set **Root Directory** to `web`, zero build step required).
+- `web/version.json` serves the latest release metadata (`version`, `download_url`, `sha256`, `size_bytes`, `notes`) with `Cache-Control: no-store`.
+- Run `.\scripts\release.ps1 -Version 0.1.x -Notes "..." -PublishGitHubRelease` to bump versions, test, compile, publish the GitHub Release asset, and regenerate `web/version.json`.
 
 ## Data & Privacy
 

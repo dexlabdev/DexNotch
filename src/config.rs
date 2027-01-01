@@ -6,6 +6,8 @@ use crate::gfx::Color;
 pub const APP_NAME: &str = "DexNotch";
 pub const APP_VERSION: &str = "0.1.0";
 pub const APP_URL: &str = "https://github.com/dexlabdev/DexNotch";
+pub const APP_SITE_URL: &str = "https://dexnotch.vercel.app";
+pub const UPDATE_MANIFEST_URL: &str = "https://dexnotch.vercel.app/version.json";
 pub const USER_AGENT: &str = "DexNotch/0.1.0 (+https://github.com/dexlabdev/DexNotch)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,7 +199,7 @@ pub struct Settings {
     pub minimal: bool,
     pub pet: bool,
     pub show_clock: bool,
-    pub status_ring: bool,
+    pub status_ring: StatusRingMode,
     pub open_click: bool,
     pub page_icons: bool,
     pub fast_animations: bool,
@@ -215,6 +217,7 @@ pub struct Settings {
     // Music & Lyrics
     pub lyrics: bool,
     pub lyrics_earlier: i32, // 0, 300, 600, 1000 ms
+    pub playlist_url: String,
 
     // Notifications
     pub notifications: bool,
@@ -283,9 +286,52 @@ pub struct Settings {
     pub popup_wifi: bool,
     pub popup_bluetooth: bool,
 
-    // Onboarding
+    // Onboarding & Updates
     pub tour_seen: i32,
     pub startup: bool,
+    pub auto_update_check: bool,
+    pub update_url: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StatusRingMode {
+    Pomodoro,
+    Water,
+    Todo,
+    Off,
+}
+
+impl StatusRingMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pomodoro => "pomodoro",
+            Self::Water => "water",
+            Self::Todo => "todo",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pomodoro => "Pomodoro",
+            Self::Water => "Today's water",
+            Self::Todo => "Tasks done today",
+            Self::Off => "No ring",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "water" => Self::Water,
+            "todo" | "tasks" => Self::Todo,
+            "off" | "none" | "0" | "false" => Self::Off,
+            _ => Self::Pomodoro,
+        }
+    }
+
+    pub fn all() -> [Self; 4] {
+        [Self::Pomodoro, Self::Water, Self::Todo, Self::Off]
+    }
 }
 
 impl Default for Settings {
@@ -300,7 +346,7 @@ impl Default for Settings {
             minimal: false,
             pet: true,
             show_clock: true,
-            status_ring: true,
+            status_ring: StatusRingMode::Pomodoro,
             open_click: false,
             page_icons: true,
             fast_animations: false,
@@ -316,6 +362,7 @@ impl Default for Settings {
 
             lyrics: true,
             lyrics_earlier: 0,
+            playlist_url: String::new(),
 
             notifications: true,
             notification_preview: true,
@@ -377,6 +424,8 @@ impl Default for Settings {
 
             tour_seen: 0,
             startup: false,
+            auto_update_check: true,
+            update_url: String::new(),
         }
     }
 }
@@ -432,7 +481,8 @@ impl Settings {
                 "minimal" => s.minimal = b(v),
                 "pet" => s.pet = b(v),
                 "show_clock" => s.show_clock = b(v),
-                "status_ring" => s.status_ring = b(v),
+                "status_ring" => s.status_ring = StatusRingMode::from_str(v),
+                "playlist_url" => s.playlist_url = v.trim().to_string(),
                 "open_click" => s.open_click = b(v),
                 "page_icons" => s.page_icons = b(v),
                 "fast_animations" => s.fast_animations = b(v),
@@ -523,6 +573,8 @@ impl Settings {
 
                 "tour_seen" => if let Ok(n) = v.parse::<i32>() { s.tour_seen = n; },
                 "startup" => s.startup = b(v),
+                "auto_update_check" => s.auto_update_check = b(v),
+                "update_url" => s.update_url = v.to_string(),
                 _ => {}
             }
         }
@@ -544,7 +596,8 @@ impl Settings {
         out.push_str(&format!("minimal={}\n", bi(self.minimal)));
         out.push_str(&format!("pet={}\n", bi(self.pet)));
         out.push_str(&format!("show_clock={}\n", bi(self.show_clock)));
-        out.push_str(&format!("status_ring={}\n", bi(self.status_ring)));
+        out.push_str(&format!("status_ring={}\n", self.status_ring.as_str()));
+        out.push_str(&format!("playlist_url={}\n", self.playlist_url));
         out.push_str(&format!("open_click={}\n", bi(self.open_click)));
         out.push_str(&format!("page_icons={}\n", bi(self.page_icons)));
         out.push_str(&format!("fast_animations={}\n", bi(self.fast_animations)));
@@ -630,6 +683,8 @@ impl Settings {
 
         out.push_str(&format!("tour_seen={}\n", self.tour_seen));
         out.push_str(&format!("startup={}\n", bi(self.startup)));
+        out.push_str(&format!("auto_update_check={}\n", bi(self.auto_update_check)));
+        out.push_str(&format!("update_url={}\n", self.update_url));
 
         let _ = safe_write(&data_dir().join("settings.txt"), out.as_bytes());
     }
