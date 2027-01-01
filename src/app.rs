@@ -237,6 +237,9 @@ pub struct DexNotchApp {
     pub shelf_tab: usize,
     pub music_lyrics_split: bool,
     pub water_chart_mode: bool,
+    pub water_settings_mode: bool,
+    pub notes_select_mode: bool,
+    pub todo_new_daily: bool,
     pub cal_open: bool,
     pub cal_month_offset: i32,
     pub todo_edit_mode: bool,
@@ -445,6 +448,9 @@ impl DexNotchApp {
                 shelf_tab: 0,
                 music_lyrics_split: false,
                 water_chart_mode: false,
+                water_settings_mode: false,
+                notes_select_mode: false,
+                todo_new_daily: false,
                 cal_open: false,
                 cal_month_offset: 0,
                 todo_edit_mode: false,
@@ -555,7 +561,7 @@ impl DexNotchApp {
             if sel_active || ocr_active {
                 return (460.0, 210.0, 1.0, 1.0);
             }
-            let dots_h = if self.settings.page_icons && self.dots_hover { 10.0 } else { 0.0 };
+            let dots_h = 0.0;
             return match self.active_page {
                 PageId::Ask => {
                     if self.ask_translate_mode {
@@ -992,7 +998,7 @@ impl DexNotchApp {
             && self.settings.page_icons
             && !self.is_ask_overlay_active()
             && (dx - cx).abs() <= 170.0
-            && dy >= m.y + m.h - if self.dots_hover { 34.0 } else { 22.0 }
+            && dy >= m.y + m.h - if self.dots_hover { 30.0 } else { 20.0 }
             && dy <= m.y + m.h + 8.0;
         let inside = rect_contains(
             m.x - m.ear - 6.0,
@@ -1807,6 +1813,9 @@ impl DexNotchApp {
             cal_month_offset: self.cal_month_offset,
             music_lyrics_split: self.music_lyrics_split,
             water_chart_mode: self.water_chart_mode,
+            water_settings_mode: self.water_settings_mode,
+            notes_select_mode: self.notes_select_mode,
+            todo_new_daily: self.todo_new_daily,
             sel_ask: &sel_ask,
             ocr_res: &ocr_res,
             note_edit: note_edit_view.as_ref(),
@@ -2007,6 +2016,20 @@ impl DexNotchApp {
             }
             PageAction::TodoCalPrevMonth => self.cal_month_offset -= 1,
             PageAction::TodoCalNextMonth => self.cal_month_offset += 1,
+            PageAction::TodoSaveNew => {
+                let txt = self.todo_input_buf.trim().to_string();
+                if !txt.is_empty() {
+                    let date = if self.todo_new_daily { "daily".to_string() } else { String::new() };
+                    self.todo.add_task(txt, date, String::new());
+                }
+                self.todo_input_buf.clear();
+                self.todo_input_mode = false;
+            }
+            PageAction::TodoCancelNew => {
+                self.todo_input_buf.clear();
+                self.todo_input_mode = false;
+            }
+            PageAction::TodoToggleDaily => self.todo_new_daily = !self.todo_new_daily,
             PageAction::NoteOpen(id) => {
                 if let Some(n) = self.notes.notes.iter().find(|x| x.id == id).cloned() {
                     self.active_page = PageId::Notes;
@@ -2045,6 +2068,7 @@ impl DexNotchApp {
             }
             PageAction::NotePin(id) => self.notes.toggle_pin(id),
             PageAction::NoteDelete(id) => self.notes.delete_note(id),
+            PageAction::NoteToggleSelect => self.notes_select_mode = !self.notes_select_mode,
             PageAction::NoteEdFocusTitle(ft) => {
                 if let Some(ne) = self.note_edit.as_mut() {
                     if ne.focus_title != ft {
@@ -2198,6 +2222,22 @@ impl DexNotchApp {
                 self.water.save();
             }
             PageAction::WaterToggleChart => self.water_chart_mode = !self.water_chart_mode,
+            PageAction::WaterToggleSettings => self.water_settings_mode = !self.water_settings_mode,
+            PageAction::WaterStepBottle(delta) => {
+                self.water.bottle_ml = (self.water.bottle_ml + delta).clamp(200, 3000);
+                self.water.in_bottle_ml = self.water.in_bottle_ml.min(self.water.bottle_ml);
+                self.water.save();
+            }
+            PageAction::WaterSetGoal(goal) => {
+                self.water.goal_ml = goal.clamp(500, 6000);
+                self.water.save();
+            }
+            PageAction::WaterStepHours(ds, de) => {
+                self.water.start_min = (self.water.start_min + ds).clamp(0, 1380);
+                self.water.end_min = (self.water.end_min + de).clamp(self.water.start_min + 60, 1439);
+                self.water.save();
+            }
+            PageAction::WaterResetToday => self.water.reset_today(),
             PageAction::ShelfOpen(idx) => self.shelf.open_item(idx),
             PageAction::ShelfRemove(idx) => self.shelf.remove(idx),
             PageAction::ShelfClear => self.shelf.clear_all(),
@@ -2970,7 +3010,8 @@ unsafe extern "system" fn notch_wnd_proc(
                     '\r' => {
                         let txt = app.todo_input_buf.trim().to_string();
                         if !txt.is_empty() {
-                            app.todo.add_task(txt, String::new(), String::new());
+                            let date = if app.todo_new_daily { "daily".to_string() } else { String::new() };
+                            app.todo.add_task(txt, date, String::new());
                         }
                         app.todo_input_buf.clear();
                         app.todo_input_mode = false;

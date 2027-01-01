@@ -104,6 +104,15 @@ impl WaterTracker {
         self.save();
     }
 
+    pub fn reset_today(&mut self) {
+        self.check_day();
+        self.taken_ml = 0;
+        self.in_bottle_ml = self.bottle_ml;
+        self.hours = [0; 24];
+        self.alert_msg = None;
+        self.save();
+    }
+
     pub fn snooze(&mut self, mins: i32) {
         self.snooze_until = Some(Instant::now() + Duration::from_secs((mins.max(1) as u64) * 60));
         self.alert_msg = None;
