@@ -1213,7 +1213,7 @@ fn draw_player(
             action: PageAction::MediaSeek(frac),
         });
 
-        let cy = oy + 135.0;
+        let cy = oy + 130.5;
         let hover_plate = |kx: f32| {
             if (ctx.cursor_dp.0 - kx).abs() < 15.0 && (ctx.cursor_dp.1 - cy).abs() < 15.0 {
                 ctx.surf.fill_circle(kx, cy, 13.5, Color::rgba(255, 255, 255, 0.10));
@@ -1450,7 +1450,7 @@ fn draw_player(
             action: PageAction::MediaSeek(frac),
         });
 
-        let cy = oy + 134.0;
+        let cy = oy + 129.0;
         // Symmetrically centered 5-control strip aligned to left column (ox+46..ox+214, step 42)
         let spl_hov = (ctx.cursor_dp.0 - (ox + 46.0)).abs() < 14.0 && (ctx.cursor_dp.1 - cy).abs() < 14.0;
         if spl_hov {
@@ -1477,12 +1477,12 @@ fn draw_player(
         draw_lyrics_bubble_icon(ctx.surf, ctx.gfx, ox + 214.0, cy, true);
         hits.push(HitZone { x: ox + 198.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::ToggleLyricsSplit });
 
-        // Hairline divider + Clean 3-Line Lyrics Panel (past faded · middle popped white · coming faded)
+        // Hairline divider + Clean 2-line wrapped Lyrics Panel (past faded · middle popped white · coming faded)
         ctx.surf.draw_line(
             ox + 246.0,
-            oy + 24.0,
+            oy + 22.0,
             ox + 246.0,
-            oy + 146.0,
+            oy + 138.0,
             0.75,
             Color::rgba(255, 255, 255, 0.11),
         );
@@ -1713,7 +1713,7 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
 
     // Slim horizontal progress track
     let bar_w = 114.0;
-    let bar_y = oy + 128.0;
+    let bar_y = oy + 125.0;
     ctx.surf.fill_round_rect(lx, bar_y, bar_w, 3.6, 1.8, Color::rgba(255, 255, 255, 0.12));
     let p_elapsed = ctx.pomo.progress().clamp(0.0, 1.0);
     if p_elapsed > 0.005 {
@@ -1752,7 +1752,7 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
     );
 
     let start_x = ox + 282.0;
-    let start_y = oy + 46.0;
+    let start_y = oy + 44.0;
     ctx.surf.fill_round_rect_grad(
         start_x,
         start_y,
@@ -1797,7 +1797,7 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
 
     // Reset button
     let res_cx = ox + 364.0;
-    let res_cy = oy + 58.5;
+    let res_cy = oy + 56.5;
     ctx.surf.fill_circle(res_cx, res_cy, 12.5, Color::rgba(255, 255, 255, 0.09));
     ctx.surf.draw_arc(
         ctx.gfx,
@@ -1832,7 +1832,7 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
     let seg_w = [26.0_f32, 26.0, 26.0, 26.0, 22.0];
     let labels = ["1", "2", "3", "4", "Long"];
     let mut sx = rx;
-    let sy = oy + 88.0;
+    let sy = oy + 80.0;
     for i in 0..5 {
         let w = seg_w[i];
         let active = (i < 4 && ctx.pomo.phase == PomoPhase::Focus && ctx.pomo.round as usize == i + 1)
@@ -1896,7 +1896,7 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
         ctx.gfx,
         &sum_lbl,
         rx,
-        oy + 116.0,
+        oy + 105.0,
         175.0,
         15.0,
         9.6,
@@ -1908,7 +1908,7 @@ fn draw_pomodoro(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>)
     // Clean subtle mode switcher: Focus | Short | Long
     for (pi, (plbl, pidx)) in [("Focus", 0_usize), ("Short", 1), ("Long", 2)].iter().enumerate() {
         let px_b = rx + pi as f32 * 48.0;
-        let py_b = oy + 133.5;
+        let py_b = oy + 121.0;
         let is_cur = matches!(
             (pidx, ctx.pomo.phase),
             (0, PomoPhase::Focus) | (1, PomoPhase::ShortBreak) | (2, PomoPhase::LongBreak)
@@ -2332,7 +2332,7 @@ fn draw_water(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
 
     // Thin cyan slider progress bar
     let bar_w = 142.0;
-    let bar_y = oy + 111.0;
+    let bar_y = oy + 107.0;
     ctx.surf.fill_round_rect(lx, bar_y, bar_w, 3.6, 1.8, Color::rgba(255, 255, 255, 0.14));
     ctx.surf.fill_round_rect(
         lx,
@@ -2343,17 +2343,17 @@ fn draw_water(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
         sky,
     );
 
-    // Bottom action pills: Drink & Refill/Settings
-    let by = oy + 126.0;
-    ctx.surf.fill_round_rect(lx, by, 68.0, 26.0, 13.0, Color::rgb(12, 72, 128));
-    draw_water_drop(ctx.surf, ctx.gfx, lx + 16.0, by + 13.0, 5.2, sky);
+    // Bottom action pills: Drink & Refill/Settings (clear above bottom hover dock)
+    let by = oy + 117.0;
+    ctx.surf.fill_round_rect(lx, by, 68.0, 24.0, 12.0, Color::rgb(12, 72, 128));
+    draw_water_drop(ctx.surf, ctx.gfx, lx + 16.0, by + 12.0, 5.0, sky);
     ctx.surf.draw_text(
         ctx.gfx,
         "Drink",
         lx + 22.0,
         by,
         42.0,
-        26.0,
+        24.0,
         11.0,
         FontWeight::SemiBold,
         TextAlign::Center,
@@ -2364,20 +2364,20 @@ fn draw_water(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
         x: lx,
         y: by,
         w: 68.0,
-        h: 26.0,
+        h: 24.0,
         action: PageAction::WaterDrink(250),
     });
 
-    ctx.surf.fill_round_rect(lx + 74.0, by, 72.0, 26.0, 13.0, Color::rgba(255, 255, 255, 0.10));
-    ctx.surf.draw_line(lx + 84.0, by + 10.5, lx + 96.0, by + 10.5, 1.2, Color::rgba(255, 255, 255, 0.8));
-    ctx.surf.draw_line(lx + 84.0, by + 15.5, lx + 96.0, by + 15.5, 1.2, Color::rgba(255, 255, 255, 0.8));
+    ctx.surf.fill_round_rect(lx + 74.0, by, 72.0, 24.0, 12.0, Color::rgba(255, 255, 255, 0.10));
+    ctx.surf.draw_line(lx + 84.0, by + 9.5, lx + 96.0, by + 9.5, 1.2, Color::rgba(255, 255, 255, 0.8));
+    ctx.surf.draw_line(lx + 84.0, by + 14.5, lx + 96.0, by + 14.5, 1.2, Color::rgba(255, 255, 255, 0.8));
     ctx.surf.draw_text(
         ctx.gfx,
         "Settings",
         lx + 96.0,
         by,
         46.0,
-        26.0,
+        24.0,
         10.5,
         FontWeight::Medium,
         TextAlign::Center,
@@ -2388,16 +2388,16 @@ fn draw_water(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
         x: lx + 74.0,
         y: by,
         w: 72.0,
-        h: 26.0,
+        h: 24.0,
         action: PageAction::WaterToggleSettings,
     });
 
     // Vertical divider
     ctx.surf.draw_line(
         ox + 206.0,
-        oy + 52.0,
+        oy + 50.0,
         ox + 206.0,
-        oy + 146.0,
+        oy + 140.0,
         0.7,
         Color::rgba(255, 255, 255, 0.12),
     );
@@ -2427,7 +2427,7 @@ fn draw_water(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
 
     if !ctx.water_chart_mode {
         let rcx = ox + 292.0;
-        let rcy = oy + 100.0;
+        let rcy = oy + 96.0;
         draw_glowing_status_ring(
             ctx.surf,
             ctx.gfx,
@@ -2479,11 +2479,11 @@ fn draw_water(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
     } else {
         // Hourly hydration bars
         let bx0 = ox + 224.0;
-        let by_base = oy + 132.0;
+        let by_base = oy + 123.0;
         let max_ml = (*ctx.water.hours.iter().max().unwrap_or(&250)).max(250) as f32;
         for h in 0..16 {
             let ml = ctx.water.hours[h + 6];
-            let bar_h = if ml > 0 { ((ml as f32 / max_ml) * 48.0).max(5.0) } else { 3.0 };
+            let bar_h = if ml > 0 { ((ml as f32 / max_ml) * 44.0).max(5.0) } else { 3.0 };
             let col = if ml > 0 { sky } else { Color::rgba(255, 255, 255, 0.14) };
             ctx.surf.fill_round_rect(
                 bx0 + h as f32 * 8.5,
@@ -2498,7 +2498,7 @@ fn draw_water(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
             ctx.gfx,
             "06:00 — 21:00",
             bx0,
-            by_base + 5.0,
+            by_base + 4.0,
             136.0,
             14.0,
             9.0,
@@ -2568,9 +2568,9 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
     hits.push(HitZone { x: ox + 134.0, y: chip_y, w: 58.0, h: 18.0, action: PageAction::ShelfTab(1) });
 
     let box_x = ox + 40.0;
-    let box_y = oy + 46.0;
+    let box_y = oy + 44.0;
     let box_w = 340.0;
-    let box_h = 102.0;
+    let box_h = 92.0;
 
     if ctx.shelf_tab == 0 {
         if ctx.shelf.items.is_empty() {
@@ -2589,13 +2589,13 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
             );
             // Nusa two-tone rounded inbox tray + downward arrow icon
             let icx = ox + 210.0;
-            let icy = box_y + 33.0;
+            let icy = box_y + 28.0;
             ctx.surf.draw_shelf_tray_icon(ctx.gfx, icx, icy);
             ctx.surf.draw_text(
                 ctx.gfx,
                 "Drop files here",
                 box_x,
-                box_y + 52.0,
+                box_y + 47.0,
                 box_w,
                 22.0,
                 13.0,
@@ -2608,7 +2608,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                 ctx.gfx,
                 "Drag out anytime · click to open or copy",
                 box_x,
-                box_y + 74.0,
+                box_y + 67.0,
                 box_w,
                 16.0,
                 10.0,
@@ -2636,8 +2636,8 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
             hits.push(HitZone { x: ox + 198.0, y: chip_y, w: 44.0, h: 18.0, action: PageAction::ShelfClear });
 
             for (i, it) in ctx.shelf.items.iter().take(4).enumerate() {
-                let ry = box_y + i as f32 * 25.0;
-                ctx.surf.fill_round_rect(box_x, ry, box_w, 22.0, 8.0, Color::rgba(255, 255, 255, 0.06));
+                let ry = box_y + i as f32 * 23.5;
+                ctx.surf.fill_round_rect(box_x, ry, box_w, 20.5, 8.0, Color::rgba(255, 255, 255, 0.06));
                 let tag = if it.is_dir { "📁 " } else { "📄 " };
                 ctx.surf.draw_text(
                     ctx.gfx,
@@ -2645,7 +2645,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                     box_x + 10.0,
                     ry,
                     box_w - 34.0,
-                    22.0,
+                    20.5,
                     11.0,
                     FontWeight::Medium,
                     TextAlign::Left,
@@ -2656,7 +2656,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                     x: box_x,
                     y: ry,
                     w: box_w - 24.0,
-                    h: 22.0,
+                    h: 20.5,
                     action: PageAction::ShelfOpen(i),
                 });
                 ctx.surf.draw_text(
@@ -2665,7 +2665,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                     box_x + box_w - 22.0,
                     ry,
                     20.0,
-                    22.0,
+                    20.5,
                     12.0,
                     FontWeight::Bold,
                     TextAlign::Center,
@@ -2676,7 +2676,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                     x: box_x + box_w - 22.0,
                     y: ry,
                     w: 20.0,
-                    h: 22.0,
+                    h: 20.5,
                     action: PageAction::ShelfRemove(i),
                 });
             }
@@ -2714,8 +2714,8 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
         hits.push(HitZone { x: ox + 198.0, y: chip_y, w: 44.0, h: 18.0, action: PageAction::ClipClear });
 
         for (i, c) in ctx.clip.entries.iter().take(4).enumerate() {
-            let ry = box_y + i as f32 * 25.0;
-            ctx.surf.fill_round_rect(box_x, ry, box_w, 22.0, 8.0, Color::rgba(255, 255, 255, 0.06));
+            let ry = box_y + i as f32 * 23.5;
+            ctx.surf.fill_round_rect(box_x, ry, box_w, 20.5, 8.0, Color::rgba(255, 255, 255, 0.06));
             let one_line: String = c.text.replace(['\r', '\n'], " ").chars().take(48).collect();
             ctx.surf.draw_text(
                 ctx.gfx,
@@ -2723,7 +2723,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                 box_x + 10.0,
                 ry,
                 box_w - 36.0,
-                22.0,
+                20.5,
                 11.0,
                 FontWeight::Regular,
                 TextAlign::Left,
@@ -2734,7 +2734,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                 x: box_x,
                 y: ry,
                 w: box_w - 24.0,
-                h: 22.0,
+                h: 20.5,
                 action: PageAction::ClipCopy(i),
             });
             ctx.surf.draw_text(
@@ -2743,7 +2743,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                 box_x + box_w - 24.0,
                 ry,
                 20.0,
-                22.0,
+                20.5,
                 11.0,
                 FontWeight::Bold,
                 TextAlign::Center,
@@ -2754,7 +2754,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                 x: box_x + box_w - 24.0,
                 y: ry,
                 w: 20.0,
-                h: 22.0,
+                h: 20.5,
                 action: PageAction::ClipPin(i),
             });
         }
@@ -3688,37 +3688,46 @@ fn draw_notes(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
     }
     let _ = avail_w;
 
-    // Bottom-right "Select" / "Done" pill (1:1 `7da29be9.png`)
-    let sel_x = ox + 324.0;
-    let sel_y = oy + 141.0;
-    ctx.surf.fill_round_rect(
-        sel_x,
-        sel_y,
-        52.0,
-        16.5,
-        8.25,
-        if ctx.notes_select_mode { Color::rgba(10, 132, 255, 0.35) } else { Color::rgba(255, 255, 255, 0.09) },
-    );
-    ctx.surf.draw_text(
-        ctx.gfx,
-        if ctx.notes_select_mode { "Done" } else { "Select" },
-        sel_x,
-        sel_y,
-        52.0,
-        16.5,
-        9.2,
-        FontWeight::Medium,
-        TextAlign::Center,
-        Color::rgba(255, 255, 255, 0.88),
-        false,
-    );
-    hits.push(HitZone {
-        x: sel_x - 2.0,
-        y: sel_y - 2.0,
-        w: 56.0,
-        h: 20.0,
-        action: PageAction::NoteToggleSelect,
-    });
+    // Bottom-right "Select" / "Done" pill (fades cleanly when hover dock opens to avoid overlap)
+    let sel_a = (1.0_f32 - ((ctx.dots_hover_t - 0.05) / 0.45).clamp(0.0, 1.0)).powi(2);
+    if sel_a > 0.04 {
+        let sel_x = ox + 324.0;
+        let sel_y = oy + 141.0;
+        ctx.surf.fill_round_rect(
+            sel_x,
+            sel_y,
+            52.0,
+            16.5,
+            8.25,
+            if ctx.notes_select_mode {
+                Color::rgba(10, 132, 255, 0.35 * sel_a)
+            } else {
+                Color::rgba(255, 255, 255, 0.09 * sel_a)
+            },
+        );
+        ctx.surf.draw_text(
+            ctx.gfx,
+            if ctx.notes_select_mode { "Done" } else { "Select" },
+            sel_x,
+            sel_y,
+            52.0,
+            16.5,
+            9.2,
+            FontWeight::Medium,
+            TextAlign::Center,
+            Color::rgba(255, 255, 255, 0.88 * sel_a),
+            false,
+        );
+        if sel_a > 0.35 {
+            hits.push(HitZone {
+                x: sel_x - 2.0,
+                y: sel_y - 2.0,
+                w: 56.0,
+                h: 20.0,
+                action: PageAction::NoteToggleSelect,
+            });
+        }
+    }
 }
 
 // =========================================================================
@@ -3728,28 +3737,28 @@ fn draw_notes(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
 fn draw_widgets(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
     draw_open_header(ctx, ox, oy, ox + 408.0, "Widgets", "", Color::rgb(255, 255, 255), true, hits);
 
-    draw_widget_card(ctx, &ctx.settings.widget_left, ox + 44.0, oy + 54.0);
+    draw_widget_card(ctx, &ctx.settings.widget_left, ox + 44.0, oy + 46.0);
     hits.push(HitZone {
         x: ox + 44.0,
-        y: oy + 54.0,
+        y: oy + 46.0,
         w: 162.0,
-        h: 96.0,
+        h: 88.0,
         action: PageAction::WidgetCycleLeft,
     });
 
-    draw_widget_card(ctx, &ctx.settings.widget_right, ox + 216.0, oy + 54.0);
+    draw_widget_card(ctx, &ctx.settings.widget_right, ox + 216.0, oy + 46.0);
     hits.push(HitZone {
         x: ox + 216.0,
-        y: oy + 54.0,
+        y: oy + 46.0,
         w: 162.0,
-        h: 96.0,
+        h: 88.0,
         action: PageAction::WidgetCycleRight,
     });
 }
 
 fn draw_widget_card(ctx: &PageRenderCtx, id: &str, x: f32, y: f32) {
     let w = 162.0;
-    let h = 96.0;
+    let h = 88.0;
     let surf = ctx.surf;
     let gfx = ctx.gfx;
     let label_col = Color::rgba(255, 255, 255, 0.45);
@@ -3794,11 +3803,11 @@ fn draw_widget_card(ctx: &PageRenderCtx, id: &str, x: f32, y: f32) {
         let temp_str = ctx.weather.temp_c.map(|t| format!("{:.0}°", t)).unwrap_or_else(|| "--°".into());
         let cond_str = ctx.weather.error.as_deref().unwrap_or(ctx.weather.condition.as_str());
 
-        surf.draw_text(gfx, &date_str, x + 11.0, y + 6.0, 96.0, 24.0, 19.0, FontWeight::Bold, TextAlign::Left, Color::rgb(255, 255, 255), false);
-        surf.draw_text(gfx, city_str, x + 11.0, y + 30.0, 96.0, 14.0, 9.5, FontWeight::SemiBold, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
-        surf.draw_text(gfx, wd_str, x + 11.0, y + 58.0, 88.0, 16.0, 11.0, FontWeight::Bold, TextAlign::Left, Color::rgb(255, 255, 255), false);
-        surf.draw_text(gfx, cond_str, x + 11.0, y + 74.0, 94.0, 14.0, 9.5, FontWeight::Medium, TextAlign::Left, Color::rgba(255, 255, 255, 0.90), false);
-        surf.draw_text(gfx, &temp_str, x + 98.0, y + 50.0, 53.0, 28.0, 23.0, FontWeight::Regular, TextAlign::Right, Color::rgb(255, 255, 255), false);
+        surf.draw_text(gfx, &date_str, x + 11.0, y + 6.0, 96.0, 22.0, 18.0, FontWeight::Bold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+        surf.draw_text(gfx, city_str, x + 11.0, y + 28.0, 96.0, 14.0, 9.5, FontWeight::SemiBold, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
+        surf.draw_text(gfx, wd_str, x + 11.0, y + 51.0, 88.0, 16.0, 11.0, FontWeight::Bold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+        surf.draw_text(gfx, cond_str, x + 11.0, y + 67.0, 94.0, 14.0, 9.5, FontWeight::Medium, TextAlign::Left, Color::rgba(255, 255, 255, 0.90), false);
+        surf.draw_text(gfx, &temp_str, x + 98.0, y + 46.0, 53.0, 28.0, 22.5, FontWeight::Regular, TextAlign::Right, Color::rgb(255, 255, 255), false);
         return;
     }
 
@@ -3820,35 +3829,35 @@ fn draw_widget_card(ctx: &PageRenderCtx, id: &str, x: f32, y: f32) {
             ];
             for i in 0..7 {
                 let dx = x + 18.5 + i as f32 * 21.0;
-                surf.draw_text(gfx, day_letters[i], dx - 8.0, y + 23.0, 16.0, 12.0, 7.6, FontWeight::SemiBold, TextAlign::Center, Color::rgba(255, 255, 255, 0.4), false);
+                surf.draw_text(gfx, day_letters[i], dx - 8.0, y + 20.0, 16.0, 12.0, 7.6, FontWeight::SemiBold, TextAlign::Center, Color::rgba(255, 255, 255, 0.4), false);
                 let day_num = td - mon_idx + i as i32;
                 let disp = if day_num < 1 { 28 + day_num } else if day_num > days_in_month(ty, tm) { day_num - days_in_month(ty, tm) } else { day_num };
                 let is_td = i as i32 == mon_idx;
                 if is_td {
-                    surf.fill_circle(dx, y + 45.0, 8.0, Color::rgb(10, 132, 255));
+                    surf.fill_circle(dx, y + 40.0, 7.5, Color::rgb(10, 132, 255));
                 }
-                surf.draw_text(gfx, &format!("{}", disp), dx - 8.0, y + 38.0, 16.0, 14.0, 9.5, if is_td { FontWeight::Bold } else { FontWeight::Medium }, TextAlign::Center, if is_td || i >= 5 { Color::rgb(255, 255, 255) } else { Color::rgba(255, 255, 255, 0.5) }, false);
+                surf.draw_text(gfx, &format!("{}", disp), dx - 8.0, y + 33.0, 16.0, 14.0, 9.5, if is_td { FontWeight::Bold } else { FontWeight::Medium }, TextAlign::Center, if is_td || i >= 5 { Color::rgb(255, 255, 255) } else { Color::rgba(255, 255, 255, 0.5) }, false);
                 if ctx.todo.done_week[i] > 0 || is_td {
-                    surf.fill_circle(dx, y + 58.0, 1.7, dot_cols[i % dot_cols.len()]);
+                    surf.fill_circle(dx, y + 52.0, 1.7, dot_cols[i % dot_cols.len()]);
                 }
             }
             let pending = ctx.todo.pending_today_count();
-            surf.fill_circle(x + 14.0, y + 75.5, 3.0, Color::rgb(48, 199, 89));
-            surf.draw_text(gfx, &format!("{} tasks today", pending), x + 22.0, y + 67.0, 130.0, 14.0, 9.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
-            surf.draw_text(gfx, "Click card to cycle", x + 22.0, y + 79.0, 130.0, 12.0, 8.4, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.5), false);
+            surf.fill_circle(x + 14.0, y + 67.5, 3.0, Color::rgb(48, 199, 89));
+            surf.draw_text(gfx, &format!("{} tasks today", pending), x + 22.0, y + 60.0, 130.0, 14.0, 9.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+            surf.draw_text(gfx, "Click card to cycle", x + 22.0, y + 72.0, 130.0, 12.0, 8.4, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.5), false);
         }
         "next_prayer" => {
             surf.draw_text(gfx, "NEXT PRAYER", x + 11.0, y + 6.0, 140.0, 12.0, 8.6, FontWeight::Bold, TextAlign::Left, label_col, false);
             let (name, tmin, left) = ctx.prayer.next_prayer();
             surf.draw_text(gfx, name, x + 11.0, y + 20.0, 90.0, 22.0, 18.0, FontWeight::Bold, TextAlign::Left, Color::rgb(255, 255, 255), false);
             surf.draw_text(gfx, &PrayerSchedule::fmt_min(tmin), x + 11.0, y + 44.0, 80.0, 16.0, 11.0, FontWeight::SemiBold, TextAlign::Left, Color::rgb(255, 255, 255), false);
-            surf.draw_text(gfx, &format!("in {} h {} min", left / 60, left % 60), x + 11.0, y + 59.0, 88.0, 14.0, 9.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(143, 212, 255), false);
-            surf.draw_text(gfx, &ctx.prayer.location_label, x + 11.0, y + 78.0, 88.0, 14.0, 8.4, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.45), false);
+            surf.draw_text(gfx, &format!("in {} h {} min", left / 60, left % 60), x + 11.0, y + 55.0, 88.0, 14.0, 9.5, FontWeight::SemiBold, TextAlign::Left, Color::rgb(143, 212, 255), false);
+            surf.draw_text(gfx, &ctx.prayer.location_label, x + 11.0, y + 70.0, 88.0, 14.0, 8.4, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.45), false);
 
             // Half-circle sun arc bottom right
-            surf.draw_line(x + 97.0, y + 70.0, x + 155.0, y + 70.0, 1.0, Color::rgba(255, 255, 255, 0.12));
+            surf.draw_line(x + 97.0, y + 65.0, x + 155.0, y + 65.0, 1.0, Color::rgba(255, 255, 255, 0.12));
             let acx = x + 126.0;
-            let acy = y + 70.0;
+            let acy = y + 65.0;
             surf.draw_arc(gfx, acx, acy, 29.0, 180.0, 180.0, 1.8, Color::rgba(255, 255, 255, 0.16), true);
             let frac = (1.0 - (left as f32 / 360.0).clamp(0.0, 1.0)).clamp(0.08, 0.95);
             surf.draw_arc(gfx, acx, acy, 29.0, 180.0, 180.0 * frac, 2.2, Color::rgb(64, 156, 255), true);
@@ -3866,33 +3875,33 @@ fn draw_widget_card(ctx: &PageRenderCtx, id: &str, x: f32, y: f32) {
             surf.draw_text(gfx, &format!("{} sessions", ctx.pomo.today_sessions), x + 11.0, y + 48.0, 88.0, 14.0, 9.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
             for i in 0..4 {
                 let active = (i as u32) < ctx.pomo.round;
-                surf.fill_circle(x + 13.5 + i as f32 * 9.0, y + 70.5, 2.5, if active { Color::rgb(140, 107, 255) } else { Color::rgba(255, 255, 255, 0.18) });
+                surf.fill_circle(x + 13.5 + i as f32 * 9.0, y + 63.5, 2.5, if active { Color::rgb(140, 107, 255) } else { Color::rgba(255, 255, 255, 0.18) });
             }
-            surf.draw_text(gfx, "Best day this week", x + 11.0, y + 78.0, 84.0, 14.0, 8.4, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.45), false);
-            let heights = [12.0_f32, 20.0, 8.5, 27.0, 17.0, 6.0, (m as f32 * 0.4).clamp(10.0, 34.0)];
+            surf.draw_text(gfx, "Best day this week", x + 11.0, y + 70.0, 84.0, 14.0, 8.4, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.45), false);
+            let heights = [12.0_f32, 20.0, 8.5, 27.0, 17.0, 6.0, (m as f32 * 0.4).clamp(10.0, 32.0)];
             for i in 0..7 {
                 let bh = heights[i];
                 let col = if i == 6 { Color::rgb(156, 98, 255) } else { Color::rgba(255, 255, 255, 0.22) };
-                surf.fill_round_rect(x + 92.0 + i as f32 * 9.0, y + 82.0 - bh, 5.5, bh, 2.75, col);
+                surf.fill_round_rect(x + 92.0 + i as f32 * 9.0, y + 75.0 - bh, 5.5, bh, 2.75, col);
             }
         }
         "water" => {
             surf.draw_text(gfx, "WATER", x + 11.0, y + 6.0, 140.0, 12.0, 8.6, FontWeight::Bold, TextAlign::Left, label_col, false);
             // Trapezoid glass on left
-            let glass = [(x + 14.0, y + 28.0), (x + 48.0, y + 28.0), (x + 44.0, y + 82.0), (x + 39.0, y + 86.6), (x + 23.0, y + 86.6), (x + 18.0, y + 82.0)];
+            let glass = [(x + 14.0, y + 26.0), (x + 48.0, y + 26.0), (x + 44.0, y + 74.0), (x + 39.0, y + 79.0), (x + 23.0, y + 79.0), (x + 18.0, y + 74.0)];
             surf.fill_polygon(gfx, &glass, Color::rgba(255, 255, 255, 0.08));
             let frac = ctx.water.progress().clamp(0.05, 1.0);
-            let top_y = y + 86.0 - 54.0 * frac;
-            let fill_poly = [(x + 16.0, top_y), (x + 46.0, top_y), (x + 44.0, y + 82.0), (x + 39.0, y + 86.6), (x + 23.0, y + 86.6), (x + 18.0, y + 82.0)];
+            let top_y = y + 78.0 - 48.0 * frac;
+            let fill_poly = [(x + 16.0, top_y), (x + 46.0, top_y), (x + 44.0, y + 74.0), (x + 39.0, y + 79.0), (x + 23.0, y + 79.0), (x + 18.0, y + 74.0)];
             surf.fill_polygon(gfx, &fill_poly, Color::rgb(52, 168, 255));
             surf.draw_polyline(gfx, &glass, 1.2, Color::rgba(255, 255, 255, 0.35), true, true);
 
-            surf.draw_text(gfx, &format!("{:.1} L", ctx.water.taken_ml as f32 / 1000.0), x + 60.0, y + 22.0, 92.0, 24.0, 20.0, FontWeight::Bold, TextAlign::Left, Color::rgb(255, 255, 255), false);
-            surf.draw_text(gfx, &format!("of {:.1} L today", ctx.water.goal_ml as f32 / 1000.0), x + 60.0, y + 49.0, 92.0, 14.0, 9.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
+            surf.draw_text(gfx, &format!("{:.1} L", ctx.water.taken_ml as f32 / 1000.0), x + 60.0, y + 20.0, 92.0, 24.0, 20.0, FontWeight::Bold, TextAlign::Left, Color::rgb(255, 255, 255), false);
+            surf.draw_text(gfx, &format!("of {:.1} L today", ctx.water.goal_ml as f32 / 1000.0), x + 60.0, y + 46.0, 92.0, 14.0, 9.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
             let filled_segs = (ctx.water.progress() * 8.0).round() as usize;
             for i in 0..8 {
                 let col = if i < filled_segs { Color::rgb(90, 200, 250) } else { Color::rgba(255, 255, 255, 0.16) };
-                surf.fill_round_rect(x + 60.0 + i as f32 * 11.0, y + 72.0, 7.0, 9.0, 2.5, col);
+                surf.fill_round_rect(x + 60.0 + i as f32 * 11.0, y + 66.0, 7.0, 9.0, 2.5, col);
             }
         }
         "world_clock" => {
@@ -3931,8 +3940,8 @@ fn draw_widget_card(ctx: &PageRenderCtx, id: &str, x: f32, y: f32) {
             if let Some(w2) = words.get(1) {
                 surf.draw_text(gfx, w2, x + 70.0, y + 38.0, 84.0, 16.0, 12.5, FontWeight::Bold, TextAlign::Left, Color::rgb(255, 255, 255), false);
             }
-            surf.draw_text(gfx, &format!("{}% lit", illum), x + 70.0, y + 60.0, 84.0, 14.0, 9.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
-            surf.draw_text(gfx, &format!("Full in {} days", d_full), x + 70.0, y + 75.0, 84.0, 14.0, 8.4, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.45), false);
+            surf.draw_text(gfx, &format!("{}% lit", illum), x + 70.0, y + 54.0, 84.0, 14.0, 9.5, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.55), false);
+            surf.draw_text(gfx, &format!("Full in {} days", d_full), x + 70.0, y + 69.0, 84.0, 14.0, 8.4, FontWeight::Regular, TextAlign::Left, Color::rgba(255, 255, 255, 0.45), false);
         }
         _ => {
             // Countdown
@@ -3947,8 +3956,8 @@ fn draw_widget_card(ctx: &PageRenderCtx, id: &str, x: f32, y: f32) {
                 GradStop { pos: 1.0, color: Color::rgb(255, 158, 10) },
             ];
             let frac = (1.0 - (days as f32 / 365.0)).clamp(0.1, 1.0);
-            surf.fill_round_rect(x + 11.0, y + 80.0, 140.0, 4.0, 2.0, Color::rgba(255, 255, 255, 0.14));
-            surf.fill_round_rect_grad(x + 11.0, y + 80.0, (140.0 * frac).max(12.0), 4.0, 2.0, x + 11.0, y + 80.0, x + 151.0, y + 80.0, &stops);
+            surf.fill_round_rect(x + 11.0, y + 73.0, 140.0, 4.0, 2.0, Color::rgba(255, 255, 255, 0.14));
+            surf.fill_round_rect_grad(x + 11.0, y + 73.0, (140.0 * frac).max(12.0), 4.0, 2.0, x + 11.0, y + 73.0, x + 151.0, y + 73.0, &stops);
         }
     }
 }
@@ -3988,12 +3997,12 @@ fn draw_today(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
 
     // Left: Tasks/Events summary, Right: Recent Windows Notifications
     let lx = ox + 44.0;
-    ctx.surf.fill_round_rect(lx, oy + 48.0, 158.0, 100.0, 14.0, theme_card(ctx));
+    ctx.surf.fill_round_rect(lx, oy + 45.0, 158.0, 92.0, 14.0, theme_card(ctx));
     ctx.surf.draw_text(
         ctx.gfx,
         "SCHEDULE",
         lx + 10.0,
-        oy + 55.0,
+        oy + 52.0,
         138.0,
         14.0,
         8.6,
@@ -4008,7 +4017,7 @@ fn draw_today(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
             ctx.gfx,
             "No tasks left today",
             lx + 10.0,
-            oy + 84.0,
+            oy + 79.0,
             138.0,
             24.0,
             11.0,
@@ -4019,7 +4028,7 @@ fn draw_today(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
         );
     } else {
         for (i, t) in tasks.iter().take(3).enumerate() {
-            let ry = oy + 72.0 + i as f32 * 23.0;
+            let ry = oy + 68.0 + i as f32 * 21.0;
             ctx.surf.fill_circle(lx + 15.0, ry + 8.0, 3.0, if t.done { Color::rgb(48, 199, 89) } else { blue });
             ctx.surf.draw_text_styled(
                 ctx.gfx,
@@ -4039,12 +4048,12 @@ fn draw_today(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
     }
 
     let rx = ox + 212.0;
-    ctx.surf.fill_round_rect(rx, oy + 48.0, 164.0, 100.0, 14.0, theme_card(ctx));
+    ctx.surf.fill_round_rect(rx, oy + 45.0, 164.0, 92.0, 14.0, theme_card(ctx));
     ctx.surf.draw_text(
         ctx.gfx,
         "NOTIFICATIONS",
         rx + 10.0,
-        oy + 55.0,
+        oy + 52.0,
         144.0,
         14.0,
         8.6,
@@ -4058,7 +4067,7 @@ fn draw_today(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
             ctx.gfx,
             "All caught up",
             rx + 10.0,
-            oy + 84.0,
+            oy + 79.0,
             144.0,
             24.0,
             11.0,
@@ -4069,7 +4078,7 @@ fn draw_today(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
         );
     } else {
         for (i, n) in ctx.notifs.items.iter().take(3).enumerate() {
-            let ry = oy + 72.0 + i as f32 * 23.0;
+            let ry = oy + 68.0 + i as f32 * 21.0;
             ctx.surf.draw_text(
                 ctx.gfx,
                 &format!("{} · {}", n.app, n.title),
@@ -4663,13 +4672,13 @@ fn draw_prayer(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
         let col = i % 3;
         let row = i / 3;
         let px = card_x0 + col as f32 * (cw + 8.0);
-        let py = oy + 50.0 + row as f32 * 52.0;
+        let py = oy + 45.0 + row as f32 * 47.0;
         let is_next = names[i] == next_name;
         ctx.surf.fill_round_rect(
             px,
             py,
             cw,
-            44.0,
+            42.0,
             12.0,
             if is_next { Color::rgba(255, 214, 122, 0.16) } else { theme_card(ctx) },
         );
@@ -4677,7 +4686,7 @@ fn draw_prayer(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
             ctx.gfx,
             names[i],
             px + 10.0,
-            py + 5.0,
+            py + 4.5,
             cw - 20.0,
             14.0,
             9.5,
@@ -4690,7 +4699,7 @@ fn draw_prayer(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
             ctx.gfx,
             &PrayerSchedule::fmt_min(ctx.prayer.times_min[i]),
             px + 10.0,
-            py + 19.0,
+            py + 18.0,
             cw - 20.0,
             20.0,
             14.5,

@@ -1,8 +1,8 @@
 {
     "version":  "0.1.0",
     "download_url":  "https://github.com/dexlabdev/DexNotch/releases/download/v0.1.0/DexNotch.exe",
-    "sha256":  "1695a4fbdf39a2a2048aff2db9814d165f99a063dbda40919d9eb32569df0c9d",
-    "size_bytes":  891904,
-    "notes":  "2-line folded Split & Floating Lyrics, live Windows volume slider inside Lyric Card & Music notch, floating Queue & Playlists popout card, and clean header/Shelf layout.",
+    "sha256":  "da1ecd80b5bdc1135db895295862ad9530dbe073f7d81f236a63ec07c2ef29aa",
+    "size_bytes":  892416,
+    "notes":  "Zero-overlap layout polish across Pomodoro, Water, Shelf, Notes, Widgets, Today, Prayer, Music volume slider, 2-line folded lyrics, and floating Playlist card.",
     "published_at":  "2027-01-01"
 }
