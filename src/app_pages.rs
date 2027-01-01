@@ -6,7 +6,7 @@ use crate::clipboard::ClipboardHistory;
 use crate::config::{AiProvider, PageId, Settings, StatusRingMode};
 use crate::gcal::{local_today_ymd, weekday_of, GcalState};
 use crate::gfx::{
-    Color, FontWeight, GfxContext, GradStop, NotchMetrics, TextAlign, WindowSurface,
+    Color, FontWeight, GfxContext, GradStop, TextAlign, WindowSurface,
 };
 use crate::lyrics::LyricsState;
 use crate::media::MediaSnapshot;
@@ -241,59 +241,6 @@ pub fn draw_water_drop(surf: &WindowSurface, gfx: &GfxContext, cx: f32, cy: f32,
         (cx - r * 0.82, cy + r * 0.2),
     ];
     surf.fill_polygon(gfx, &pts, col);
-}
-
-/// Draws Nusa's animated cyan-indigo-violet bottom ambient wave clipped inside active geometry.
-pub fn draw_bottom_wave(
-    surf: &WindowSurface,
-    m: NotchMetrics,
-    time_sec: f32,
-    intensity: f32,
-) {
-    if intensity <= 0.01 {
-        return;
-    }
-    let y_bot = m.y + m.h;
-    let wave_h = (46.0_f32).min(m.h * 0.72);
-    let y_top = y_bot - wave_h;
-    let shift = (time_sec * 0.9).sin() * (m.w * 0.12);
-
-    let grad_stops = [
-        GradStop { pos: 0.00, color: Color::rgba(25, 184, 255, 0.42 * intensity) },
-        GradStop { pos: 0.48, color: Color::rgba(45, 91, 255, 0.46 * intensity) },
-        GradStop { pos: 1.00, color: Color::rgba(123, 75, 255, 0.42 * intensity) },
-    ];
-    surf.fill_round_rect_grad(
-        m.x,
-        y_top,
-        m.w,
-        wave_h,
-        m.rb,
-        m.x + shift,
-        y_bot,
-        m.x + m.w + shift,
-        y_bot,
-        &grad_stops,
-    );
-
-    // Mask out top edge of gradient smoothly using two dark-to-transparent vertical radial glows
-    let g1x = m.x + m.w * (0.35 + 0.15 * (time_sec * 0.75).sin());
-    let g2x = m.x + m.w * (0.65 - 0.15 * (time_sec * 0.63).cos());
-    let white_glow = [
-        GradStop { pos: 0.0, color: Color::rgba(155, 220, 255, 0.24 * intensity) },
-        GradStop { pos: 0.55, color: Color::rgba(90, 145, 255, 0.08 * intensity) },
-        GradStop { pos: 1.0, color: Color::rgba(60, 100, 255, 0.0) },
-    ];
-    surf.fill_radial_ellipse(g1x, y_bot + 4.0, 96.0, 32.0, &white_glow);
-    surf.fill_radial_ellipse(g2x, y_bot + 6.0, 88.0, 28.0, &white_glow);
-
-    // Soft top vignette Fade over wave
-    let fade_stops = [
-        GradStop { pos: 0.0, color: Color::rgba(0, 0, 0, 0.92) },
-        GradStop { pos: 0.55, color: Color::rgba(0, 0, 0, 0.35) },
-        GradStop { pos: 1.0, color: Color::rgba(0, 0, 0, 0.0) },
-    ];
-    surf.fill_round_rect_grad(m.x, y_top, m.w, wave_h, 0.0, m.x, y_top, m.x, y_bot, &fade_stops);
 }
 
 /// Draws Nusa's luminous multi-stop radial glow halo + glowing progress ring + bright tip orb.

@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::app_anim::{nusa_springs, smoothstep, SpringVal};
 use crate::app_pages::{
-    draw_active_status_ring, draw_bottom_wave, draw_eq_bars, draw_expanded_page,
+    draw_active_status_ring, draw_eq_bars, draw_expanded_page,
     draw_notch_chrome_nav, draw_water_drop, HitZone, NoteEditorView, PageAction, PageRenderCtx,
 };
 use crate::ask::{ask_submit, call_ai, save_and_verify_key, AskState};
@@ -534,12 +534,6 @@ impl DexNotchApp {
         let sel = self.sel_ask.lock().map(|s| s.active).unwrap_or(false);
         let ocr = self.ocr_res.lock().map(|o| o.active).unwrap_or(false);
         sel || ocr || self.note_edit.is_some() || self.active_page == PageId::Ask
-    }
-
-    fn is_wave_active(&self) -> bool {
-        let sel = self.sel_ask.lock().map(|s| s.active).unwrap_or(false);
-        let ocr = self.ocr_res.lock().map(|o| o.active).unwrap_or(false);
-        (sel || ocr || self.active_page == PageId::Ask) && self.note_edit.is_none()
     }
 
     /// Returns exact Nusa DP target `(body_w, body_h, detach, capsule)` for the current state.
@@ -1191,20 +1185,6 @@ impl DexNotchApp {
             if self.surface.push_geometry_clip(&geom_ref, bounds) {
                 self.hits.clear();
 
-                let ask_or_popup = (self.expanded && self.is_wave_active())
-                    || (!self.expanded && m.h > 44.0);
-                if ask_or_popup {
-                    let wave_power = if self.ask.lock().map(|a| a.loading).unwrap_or(false)
-                        || self.sel_ask.lock().map(|s| s.busy).unwrap_or(false)
-                        || !self.expanded
-                    {
-                        0.95
-                    } else {
-                        0.60
-                    };
-                    draw_bottom_wave(&self.surface, m, anim_time, wave_power);
-                }
-
                 if self.expanded && self.spring_h.val >= 64.0 {
                     self.draw_open_notch(m, cx, anim_time);
                 } else if m.h >= 46.0
@@ -1330,9 +1310,9 @@ impl DexNotchApp {
                         false,
                     );
                     let frac = if *muted { 0.0 } else { *level as f32 / 100.0 };
-                    self.surface.fill_round_rect(px + 22.0, py + 37.0, pw - 44.0, 5.5, 2.75, Color::rgba(255, 255, 255, 0.18));
+                    self.surface.fill_round_rect(px + 22.0, py + 38.0, pw - 44.0, 5.5, 2.75, Color::rgba(255, 255, 255, 0.18));
                     if frac > 0.01 {
-                        self.surface.fill_round_rect(px + 22.0, py + 37.0, (pw - 44.0) * frac, 5.5, 2.75, Color::rgb(255, 255, 255));
+                        self.surface.fill_round_rect(px + 22.0, py + 38.0, (pw - 44.0) * frac, 5.5, 2.75, Color::rgb(255, 255, 255));
                     }
                 }
                 HudKind::CapsLock { on } => {

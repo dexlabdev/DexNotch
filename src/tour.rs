@@ -100,12 +100,12 @@ impl TourWindow {
         surf.update_glass_clip(gfx, 0.0, 0.0, w, h, 26.0, 0.94);
         surf.begin_draw();
 
-        surf.fill_round_rect(0.0, 0.0, w, h, 26.0, Color::rgb(12, 14, 20));
+        surf.fill_round_rect(0.0, 0.0, w, h, 26.0, Color::rgb(12, 13, 16));
         if surf.push_round_clip(gfx, 0.0, 0.0, w, h, 26.0) {
             let top_glow = [
-                GradStop { pos: 0.0, color: Color::rgba(25, 184, 255, 0.22) },
-                GradStop { pos: 0.5, color: Color::rgba(45, 91, 255, 0.12) },
-                GradStop { pos: 1.0, color: Color::rgba(123, 75, 255, 0.0) },
+                GradStop { pos: 0.0, color: Color::rgba(255, 255, 255, 0.06) },
+                GradStop { pos: 0.55, color: Color::rgba(180, 184, 194, 0.025) },
+                GradStop { pos: 1.0, color: Color::rgba(180, 184, 194, 0.0) },
             ];
             surf.fill_radial_ellipse(w * 0.5, 40.0, 320.0, 180.0, &top_glow);
             surf.pop_clip();

@@ -1,8 +1,8 @@
 {
     "version":  "0.1.0",
     "download_url":  "https://github.com/dexlabdev/DexNotch/releases/download/v0.1.0/DexNotch.exe",
-    "sha256":  "da1ecd80b5bdc1135db895295862ad9530dbe073f7d81f236a63ec07c2ef29aa",
-    "size_bytes":  892416,
-    "notes":  "Zero-overlap layout polish across Pomodoro, Water, Shelf, Notes, Widgets, Today, Prayer, Music volume slider, 2-line folded lyrics, and floating Playlist card.",
+    "sha256":  "bd5b1c79007de1f53a56cc8128a824c1dacf43fb28a29a59e3d74fcadccd53ec",
+    "size_bytes":  891392,
+    "notes":  "Clean dark black HUD pills (removed cyan/blue multi-color wave), zero-overlap layout across all pages, live Volume sliders, 2-line folded lyrics, and floating Playlist card.",
     "published_at":  "2027-01-01"
 }
