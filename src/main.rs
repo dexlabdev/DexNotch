@@ -22,6 +22,7 @@ mod notes;
 mod notif;
 mod ocr;
 mod ocr_overlay;
+mod pcard;
 mod pomo;
 mod prayer;
 mod selask;

@@ -220,6 +220,38 @@ fn read_volume(ep: &Option<IAudioEndpointVolume>) -> Option<(i32, bool)> {
     }
 }
 
+pub fn get_master_volume() -> (f32, bool) {
+    let ep = init_volume_endpoint();
+    if let Some(ref e) = ep {
+        unsafe {
+            let level = e.GetMasterVolumeLevelScalar().unwrap_or(0.5).clamp(0.0, 1.0);
+            let muted = e.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+            return (level, muted);
+        }
+    }
+    (0.5, false)
+}
+
+pub fn set_master_volume(scalar: f32) {
+    if let Some(ep) = init_volume_endpoint() {
+        let v = scalar.clamp(0.0, 1.0);
+        unsafe {
+            let _ = ep.SetMasterVolumeLevelScalar(v, std::ptr::null());
+            if v > 0.005 {
+                let _ = ep.SetMute(false, std::ptr::null());
+            }
+        }
+    }
+}
+
+pub fn set_master_mute(muted: bool) {
+    if let Some(ep) = init_volume_endpoint() {
+        unsafe {
+            let _ = ep.SetMute(muted, std::ptr::null());
+        }
+    }
+}
+
 fn current_input_lang_id() -> isize {
     unsafe {
         let fg: HWND = GetForegroundWindow();

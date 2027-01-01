@@ -1,8 +1,8 @@
 {
     "version":  "0.1.0",
     "download_url":  "https://github.com/dexlabdev/DexNotch/releases/download/v0.1.0/DexNotch.exe",
-    "sha256":  "0e0d79bf57671ec0bdbf2f705251d79137c35ae5757113a8029b5fc5de5b41f1",
-    "size_bytes":  869376,
-    "notes":  "Glowing hotspot Pomodoro ring, symmetric hover dock icons, in-notch Water Settings, 1:1 Notes New tile shelf, inline Todo Add card, clean 3-line lyrics \u0026 Vercel OTA support.",
+    "sha256":  "1695a4fbdf39a2a2048aff2db9814d165f99a063dbda40919d9eb32569df0c9d",
+    "size_bytes":  891904,
+    "notes":  "2-line folded Split & Floating Lyrics, live Windows volume slider inside Lyric Card & Music notch, floating Queue & Playlists popout card, and clean header/Shelf layout.",
     "published_at":  "2027-01-01"
 }

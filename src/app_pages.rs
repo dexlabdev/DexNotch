@@ -44,6 +44,8 @@ pub enum PageAction {
     MediaNext,
     MediaSeek(f32),
     MediaToggleMute,
+    MediaVolumeToggle,
+    MediaSetVolume(f32),
     ToggleLyricsSplit,
     ToggleLyricCard,
     OpenPlaylist,
@@ -172,6 +174,8 @@ pub struct PageRenderCtx<'a> {
     pub cal_open: bool,
     pub cal_month_offset: i32,
     pub music_lyrics_split: bool,
+    pub music_vol_open: bool,
+    pub master_vol: f32,
     pub water_chart_mode: bool,
     pub water_settings_mode: bool,
     pub notes_select_mode: bool,
@@ -1070,7 +1074,7 @@ fn draw_player(
             ];
             ctx.surf.fill_radial_ellipse(ox + 77.0, oy + 53.0, 62.0, 50.0, &art_bloom);
         }
-        draw_open_header(ctx, ox, oy, ox + 408.0, "", "", Color::rgb(255, 255, 255), true, hits);
+        draw_open_header(ctx, ox, oy, ox + 408.0, "", "", Color::rgb(255, 255, 255), !ctx.music_vol_open, hits);
 
         // Cover art: (44, 20), 66x66 rx=14
         let ax = ox + 44.0;
@@ -1256,7 +1260,39 @@ fn draw_player(
         let x_vol = ox + 360.0;
         hover_plate(x_vol);
         draw_speaker_icon(ctx.surf, ctx.gfx, x_vol, cy);
-        hits.push(HitZone { x: x_vol - 16.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::MediaToggleMute });
+        hits.push(HitZone { x: x_vol - 16.0, y: cy - 16.0, w: 32.0, h: 32.0, action: PageAction::MediaVolumeToggle });
+
+        if ctx.music_vol_open {
+            // Live Windows Master Volume capsule in top-right header (does not block transport buttons)
+            let vx = ox + 236.0;
+            let vy = oy + 15.0;
+            let vw = 152.0;
+            let vh = 24.0;
+            ctx.surf.fill_round_rect(vx, vy, vw, vh, vh * 0.5, Color::rgba(28, 30, 36, 0.98));
+            ctx.surf.stroke_round_rect(vx, vy, vw, vh, vh * 0.5, 0.75, Color::rgba(255, 255, 255, 0.12));
+            let tr_x = vx + 14.0;
+            let tr_w = vw - 46.0;
+            let tr_y = vy + 10.25;
+            ctx.surf.fill_round_rect(tr_x, tr_y, tr_w, 3.5, 1.75, Color::rgba(255, 255, 255, 0.22));
+            let fill_w = (tr_w * ctx.master_vol.clamp(0.0, 1.0)).max(3.5);
+            ctx.surf.fill_round_rect(tr_x, tr_y, fill_w, 3.5, 1.75, Color::rgb(255, 255, 255));
+            ctx.surf.fill_circle(tr_x + fill_w, tr_y + 1.75, 4.0, Color::rgb(255, 255, 255));
+            draw_speaker_icon(ctx.surf, ctx.gfx, vx + vw - 16.0, vy + 12.0);
+            hits.push(HitZone {
+                x: tr_x - 4.0,
+                y: vy,
+                w: tr_w + 10.0,
+                h: vh,
+                action: PageAction::MediaSetVolume(0.0),
+            });
+            hits.push(HitZone {
+                x: vx + vw - 26.0,
+                y: vy,
+                w: 26.0,
+                h: vh,
+                action: PageAction::MediaVolumeToggle,
+            });
+        }
     } else {
         // Music + Split Lyrics (clean 3-line focus view matching Nusa 1:1)
         let ox = cx - bw * 0.5;
@@ -1460,10 +1496,10 @@ fn draw_player(
             action: PageAction::ToggleLyricCard,
         });
 
-        let lyr_x = ox + 266.0;
-        let lyr_w = (bw - 266.0 - 44.0).max(230.0);
+        let lyr_x = ox + 260.0;
+        let lyr_w = (bw - 260.0 - 28.0).max(216.0);
         let lyr_top = oy + 26.0;
-        let lyr_h = (bh - 58.0).max(106.0);
+        let lyr_h = (bh - 54.0).max(106.0);
         if ctx.lyrics.loading {
             ctx.surf.draw_text(
                 ctx.gfx,
@@ -1480,70 +1516,85 @@ fn draw_player(
             );
         } else if !ctx.lyrics.lines.is_empty() {
             if ctx.surf.push_round_clip(ctx.gfx, lyr_x - 4.0, lyr_top, lyr_w + 8.0, lyr_h, 6.0) {
-                let cur = ctx.lyr_scroll;
-                let step_y = 32.0_f32;
-                let center_y = oy + 84.0;
-                let lo = (cur.floor() as isize - 1).max(0) as usize;
-                let hi = ((cur.ceil() as isize + 1).max(0) as usize)
-                    .min(ctx.lyrics.lines.len().saturating_sub(1));
+                let cur = ctx.lyr_scroll.clamp(0.0, ctx.lyrics.lines.len().saturating_sub(1) as f32);
+                let base_i = (cur.floor() as usize).min(ctx.lyrics.lines.len().saturating_sub(1));
+                let next_i = (base_i + 1).min(ctx.lyrics.lines.len().saturating_sub(1));
+                let frac = (cur - base_i as f32).clamp(0.0, 1.0);
+
+                let measure_slot = |idx: usize, fsz: f32| -> f32 {
+                    let txt = if ctx.lyrics.lines[idx].text.is_empty() {
+                        "♪"
+                    } else {
+                        ctx.lyrics.lines[idx].text.as_str()
+                    };
+                    ctx.gfx
+                        .measure_wrapped_height(txt, lyr_w - 4.0, fsz, FontWeight::Bold)
+                        .clamp(19.0, 42.0)
+                };
+                let active_h = measure_slot(base_i, 14.2)
+                    + (measure_slot(next_i, 14.2) - measure_slot(base_i, 14.2)) * frac;
+                let center_y = oy + 82.0 - active_h * 0.5;
+                let lo = (base_i as isize - 1).max(0) as usize;
+                let hi = ((next_i as isize + 1) as usize).min(ctx.lyrics.lines.len().saturating_sub(1));
 
                 for idx in lo..=hi {
                     let diff = idx as f32 - cur;
-                    if diff.abs() > 1.48 {
-                        continue;
-                    }
-                    let cy = center_y + diff * step_y;
-                    let slot_vis = (1.0 - (diff.abs() / 1.48)).clamp(0.0, 1.0);
-                    if slot_vis <= 0.02 {
+                    if diff < -1.35 || diff > 1.75 {
                         continue;
                     }
                     let near = (1.0 - diff.abs()).clamp(0.0, 1.0);
+                    let fsz = 12.6 + 1.6 * near;
+                    let ih = measure_slot(idx, fsz);
+                    let y = if diff < 0.0 {
+                        center_y + diff * (ih + 9.0)
+                    } else if diff <= 1.0 {
+                        center_y + diff * (active_h + 9.0)
+                    } else {
+                        let mid_h = measure_slot(idx - 1, 13.0);
+                        center_y + active_h + 9.0 + (diff - 1.0) * (mid_h + 9.0)
+                    };
+                    let top_fade = ((y - (lyr_top - 4.0)) / 14.0).clamp(0.0, 1.0);
+                    let bot_fade = (((lyr_top + lyr_h) - (y + 14.0)) / 16.0).clamp(0.0, 1.0);
+                    let alpha = (0.32 + 0.68 * near) * top_fade.min(bot_fade);
+                    if alpha <= 0.02 {
+                        continue;
+                    }
                     let line_txt = if ctx.lyrics.lines[idx].text.is_empty() {
                         "♪"
                     } else {
                         ctx.lyrics.lines[idx].text.as_str()
                     };
-                    // Shrink current line font gently if needed so each line stays cleanly on 1 row without clutter wrapping
-                    let base_fsz = 12.6 + 3.0 * near;
-                    let mut fsz = base_fsz;
-                    let weight = if near > 0.45 { FontWeight::Bold } else { FontWeight::Medium };
-                    while fsz > 11.4
-                        && ctx.gfx.measure_text_width(line_txt, fsz, weight) > lyr_w - 4.0
-                    {
-                        fsz -= 0.5;
-                    }
-                    let alpha = (0.34 * slot_vis + 0.66 * near).clamp(0.0, 1.0);
-                    ctx.surf.draw_text_centered(
+                    ctx.surf.draw_text(
                         ctx.gfx,
                         line_txt,
                         lyr_x,
-                        cy - 15.0,
-                        lyr_w - 2.0,
-                        30.0,
+                        y,
+                        lyr_w - 4.0,
+                        ih + 4.0,
                         fsz,
-                        weight,
+                        FontWeight::Bold,
                         TextAlign::Left,
                         Color::rgba(255, 255, 255, alpha),
-                        false,
+                        true,
                     );
                 }
                 ctx.surf.pop_clip();
             }
         } else if !ctx.lyrics.plain.is_empty() {
             for (slot, line) in ctx.lyrics.plain.iter().take(3).enumerate() {
-                let ly = oy + 40.0 + slot as f32 * 30.0;
-                ctx.surf.draw_text_centered(
+                let ly = oy + 38.0 + slot as f32 * 32.0;
+                ctx.surf.draw_text(
                     ctx.gfx,
                     line,
                     lyr_x,
                     ly,
-                    lyr_w - 2.0,
-                    28.0,
-                    if slot == 1 { 15.0 } else { 12.6 },
-                    if slot == 1 { FontWeight::Bold } else { FontWeight::Medium },
+                    lyr_w - 4.0,
+                    32.0,
+                    if slot == 1 { 14.2 } else { 12.6 },
+                    FontWeight::Bold,
                     TextAlign::Left,
                     Color::rgba(255, 255, 255, if slot == 1 { 0.98 } else { 0.36 }),
-                    false,
+                    true,
                 );
             }
         } else {
@@ -2567,14 +2618,14 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                 false,
             );
         } else {
-            // File rows + Clear button
-            ctx.surf.fill_round_rect(ox + 322.0, chip_y, 50.0, 18.0, 9.0, Color::rgba(255, 255, 255, 0.08));
+            // File rows + Clear button (tucked after Clipboard tab so header clock/ring stay clear)
+            ctx.surf.fill_round_rect(ox + 198.0, chip_y, 44.0, 18.0, 9.0, Color::rgba(255, 255, 255, 0.08));
             ctx.surf.draw_text(
                 ctx.gfx,
                 "Clear",
-                ox + 322.0,
+                ox + 198.0,
                 chip_y,
-                50.0,
+                44.0,
                 18.0,
                 9.5,
                 FontWeight::Medium,
@@ -2582,7 +2633,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
                 Color::rgba(255, 255, 255, 0.8),
                 false,
             );
-            hits.push(HitZone { x: ox + 322.0, y: chip_y, w: 50.0, h: 18.0, action: PageAction::ShelfClear });
+            hits.push(HitZone { x: ox + 198.0, y: chip_y, w: 44.0, h: 18.0, action: PageAction::ShelfClear });
 
             for (i, it) in ctx.shelf.items.iter().take(4).enumerate() {
                 let ry = box_y + i as f32 * 25.0;
@@ -2646,13 +2697,13 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
             false,
         );
     } else {
-        ctx.surf.fill_round_rect(ox + 322.0, chip_y, 50.0, 18.0, 9.0, Color::rgba(255, 255, 255, 0.08));
+        ctx.surf.fill_round_rect(ox + 198.0, chip_y, 44.0, 18.0, 9.0, Color::rgba(255, 255, 255, 0.08));
         ctx.surf.draw_text(
             ctx.gfx,
             "Clear",
-            ox + 322.0,
+            ox + 198.0,
             chip_y,
-            50.0,
+            44.0,
             18.0,
             9.5,
             FontWeight::Medium,
@@ -2660,7 +2711,7 @@ fn draw_shelf(ctx: &PageRenderCtx, ox: f32, oy: f32, hits: &mut Vec<HitZone>) {
             Color::rgba(255, 255, 255, 0.8),
             false,
         );
-        hits.push(HitZone { x: ox + 322.0, y: chip_y, w: 50.0, h: 18.0, action: PageAction::ClipClear });
+        hits.push(HitZone { x: ox + 198.0, y: chip_y, w: 44.0, h: 18.0, action: PageAction::ClipClear });
 
         for (i, c) in ctx.clip.entries.iter().take(4).enumerate() {
             let ry = box_y + i as f32 * 25.0;

@@ -37,7 +37,7 @@ use crate::gfx::{
 };
 use crate::headset::{spawn_bluetooth_watcher, BluetoothEvent};
 use crate::hotkey::{register_all, unregister_all, HK_ID_ASK, HK_ID_NOTE, HK_ID_OCR, HK_ID_SEL};
-use crate::hud::{HudKind, HudTracker};
+use crate::hud::{get_master_volume, set_master_volume, HudKind, HudTracker};
 use crate::lcard::LyricCard;
 use crate::lyrics::{normalize_track_artist, request_lyrics_with_dur, LyricsState};
 use crate::media::{spawn_media_poller, MediaCommand, MediaService, MediaSnapshot};
@@ -46,6 +46,9 @@ use crate::notes::NotesStore;
 use crate::notif::{spawn_notif_watcher, NotifState};
 use crate::ocr::{run_ocr_rect_async, OcrResultState};
 use crate::ocr_overlay::OcrOverlay;
+use crate::pcard::{
+    PlaylistCard, PC_ACT_NEXT, PC_ACT_OPEN_SOURCE, PC_ACT_PREV, PC_ACT_TOGGLE, WM_PCARD_ACTION,
+};
 use crate::pomo::{PomoPhase, Pomodoro};
 use crate::prayer::{compute_prayer_times, refresh_location_async, resolve_city, PrayerSchedule};
 use crate::selask::{capture_selection_text, run_selected_action, SelAskState};
@@ -179,7 +182,8 @@ pub struct DexNotchApp {
     // Child windows
     pub settings_win: Option<Box<SettingsWindow>>,
     pub tour_win: Option<Box<TourWindow>>,
-    pub lyric_card: Option<LyricCard>,
+    pub lyric_card: Option<Box<LyricCard>>,
+    pub playlist_card: Option<Box<PlaylistCard>>,
     pub note_editor: Option<Box<NoteEditorWindow>>,
     pub ocr_overlay: Option<Box<OcrOverlay>>,
 
@@ -236,6 +240,7 @@ pub struct DexNotchApp {
     dots_hover_t: SpringVal,
     pub shelf_tab: usize,
     pub music_lyrics_split: bool,
+    pub music_vol_open: bool,
     pub water_chart_mode: bool,
     pub water_settings_mode: bool,
     pub notes_select_mode: bool,
@@ -403,6 +408,7 @@ impl DexNotchApp {
                 settings_win: None,
                 tour_win: None,
                 lyric_card: None,
+                playlist_card: None,
                 note_editor: None,
                 ocr_overlay: None,
                 media,
@@ -447,6 +453,7 @@ impl DexNotchApp {
                 dots_hover_t: SpringVal::new(0.0),
                 shelf_tab: 0,
                 music_lyrics_split: false,
+                music_vol_open: false,
                 water_chart_mode: false,
                 water_settings_mode: false,
                 notes_select_mode: false,
@@ -490,6 +497,7 @@ impl DexNotchApp {
             app.settings_win = settings_win;
             app.tour_win = TourWindow::new(&app.gfx, hwnd);
             app.lyric_card = LyricCard::new(&app.gfx);
+            app.playlist_card = PlaylistCard::new(&app.gfx, hwnd);
             app.note_editor = NoteEditorWindow::new();
             app.ocr_overlay = OcrOverlay::new(&app.gfx);
 
@@ -588,13 +596,7 @@ impl DexNotchApp {
                     }
                 }
                 PageId::Player if self.music_lyrics_split && self.settings.lyrics => {
-                    let lyr_w = if !self.active_split_lyr_line.is_empty() {
-                        self.gfx.measure_text_width(&self.active_split_lyr_line, 15.6, FontWeight::Bold)
-                    } else {
-                        0.0
-                    };
-                    let dyn_w = (274.0 + lyr_w + 56.0).clamp(560.0, 740.0);
-                    (dyn_w, 172.0 + dots_h, floating, floating)
+                    (520.0, 172.0, floating, floating)
                 }
                 PageId::Todo if self.cal_open => (644.0, 199.0 + dots_h, floating, floating),
                 _ => (396.0, 172.0 + dots_h, floating, floating),
@@ -743,6 +745,12 @@ impl DexNotchApp {
                 ))
                 .unwrap_or_default();
             if active && !title.is_empty() {
+                if let Some(pc) = self.playlist_card.as_mut() {
+                    let (ct, ca) = normalize_track_artist(&title, &artist);
+                    let dt_s = if ct.is_empty() { &title } else { &ct };
+                    let da_s = if ca.is_empty() { &artist } else { &ca };
+                    pc.push_recent(dt_s, da_s, &self.media.lock().map(|m| m.app_id.clone()).unwrap_or_default(), dur_ms);
+                }
                 request_lyrics_with_dur(self.lyrics.clone(), title.clone(), artist.clone(), dur_ms);
                 if let Ok(lyr) = self.lyrics.lock() {
                     let cur = lyr.current_line(pos, self.settings.lyrics_earlier);
@@ -809,6 +817,36 @@ impl DexNotchApp {
         } else if let Some(lc) = self.lyric_card.as_mut() {
             if lc.visible {
                 lc.update_synced(&self.gfx, "", "", 0, &[], &[], None);
+            }
+        }
+
+        if let Some(pc) = self.playlist_card.as_mut() {
+            if pc.visible {
+                let (title, artist, app_id, playing, art_hash, art_bytes) = self
+                    .media
+                    .lock()
+                    .map(|m| (
+                        m.title.clone(),
+                        m.artist.clone(),
+                        m.app_id.clone(),
+                        m.playing,
+                        m.art_hash,
+                        m.art_bytes.clone(),
+                    ))
+                    .unwrap_or_default();
+                let (ct, ca) = normalize_track_artist(&title, &artist);
+                let dt_s = if ct.is_empty() { title } else { ct };
+                let da_s = if ca.is_empty() { artist } else { ca };
+                pc.update_and_draw(
+                    &self.gfx,
+                    &dt_s,
+                    &da_s,
+                    &app_id,
+                    playing,
+                    art_hash,
+                    &art_bytes,
+                    &self.settings.playlist_url,
+                );
             }
         }
 
@@ -1781,6 +1819,7 @@ impl DexNotchApp {
             saved_flash: ne.saved_until.map(|t| t > Instant::now()).unwrap_or(false),
         });
 
+        let master_vol = if self.music_vol_open { get_master_volume().0 } else { 0.5 };
         let rctx = PageRenderCtx {
             gfx: &self.gfx,
             surf: &self.surface,
@@ -1812,6 +1851,8 @@ impl DexNotchApp {
             cal_open: self.cal_open,
             cal_month_offset: self.cal_month_offset,
             music_lyrics_split: self.music_lyrics_split,
+            music_vol_open: self.music_vol_open,
+            master_vol,
             water_chart_mode: self.water_chart_mode,
             water_settings_mode: self.water_settings_mode,
             notes_select_mode: self.notes_select_mode,
@@ -1947,6 +1988,11 @@ impl DexNotchApp {
                 }
             }
             PageAction::MediaToggleMute => send_volume_mute(),
+            PageAction::MediaVolumeToggle => self.music_vol_open = !self.music_vol_open,
+            PageAction::MediaSetVolume(_) => {
+                let rel = ((x - hit.x) / hit.w.max(1.0)).clamp(0.0, 1.0);
+                set_master_volume(rel);
+            }
             PageAction::ToggleLyricsSplit => {
                 self.music_lyrics_split = !self.music_lyrics_split;
                 self.pinned_open = true;
@@ -2342,8 +2388,39 @@ impl DexNotchApp {
                 self.expanded = true;
             }
             PageAction::OpenPlaylist => {
-                let app_id = self.media.lock().map(|m| m.app_id.clone()).unwrap_or_default();
-                MediaService::open_media_or_playlist(&app_id, &self.settings.playlist_url);
+                let (title, artist, app_id, playing, art_hash, art_bytes, dur_ms) = self
+                    .media
+                    .lock()
+                    .map(|m| (
+                        m.title.clone(),
+                        m.artist.clone(),
+                        m.app_id.clone(),
+                        m.playing,
+                        m.art_hash,
+                        m.art_bytes.clone(),
+                        m.dur_ms,
+                    ))
+                    .unwrap_or_default();
+                let (ct, ca) = normalize_track_artist(&title, &artist);
+                let dt_s = if ct.is_empty() { title } else { ct };
+                let da_s = if ca.is_empty() { artist } else { ca };
+                if let Some(pc) = self.playlist_card.as_mut() {
+                    pc.push_recent(&dt_s, &da_s, &app_id, dur_ms);
+                    let next = !pc.visible;
+                    pc.toggle(next);
+                    if next {
+                        pc.update_and_draw(
+                            &self.gfx,
+                            &dt_s,
+                            &da_s,
+                            &app_id,
+                            playing,
+                            art_hash,
+                            &art_bytes,
+                            &self.settings.playlist_url,
+                        );
+                    }
+                }
             }
             PageAction::CycleStatusRing => {
                 let modes = StatusRingMode::all();
@@ -3147,6 +3224,19 @@ unsafe extern "system" fn notch_wnd_proc(
                 app.sync_and_draw_settings(false);
             } else if let Some(tw) = app.tour_win.as_ref() {
                 tw.draw(&app.gfx, &app.settings);
+            }
+            LRESULT(0)
+        }
+        x if x == WM_PCARD_ACTION => {
+            match wparam.0 {
+                PC_ACT_PREV => MediaService::send_command(MediaCommand::Previous),
+                PC_ACT_TOGGLE => MediaService::send_command(MediaCommand::TogglePlayPause),
+                PC_ACT_NEXT => MediaService::send_command(MediaCommand::Next),
+                PC_ACT_OPEN_SOURCE => {
+                    let app_id = app.media.lock().map(|m| m.app_id.clone()).unwrap_or_default();
+                    MediaService::open_media_or_playlist(&app_id, &app.settings.playlist_url);
+                }
+                _ => {}
             }
             LRESULT(0)
         }
