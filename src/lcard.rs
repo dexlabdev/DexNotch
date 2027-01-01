@@ -321,42 +321,40 @@ impl LyricCard {
                 );
             } else {
                 let cur = self.scroll_spring.val;
-                let step_y = 33.0_f32;
+                let step_y = 35.0_f32;
                 let center_y = 148.0_f32;
-                let lo = (cur.floor() as isize - 3).max(0) as usize;
-                let hi = ((cur.ceil() as isize + 3).max(0) as usize).min(self.lines.len().saturating_sub(1));
-                let cur_idx = (cur.round() as isize).clamp(0, self.lines.len().saturating_sub(1) as isize) as usize;
-                let cur_h = gfx.measure_wrapped_height(&self.lines[cur_idx], w - 42.0, 17.0, FontWeight::Bold);
-                let wrap_pad = ((cur_h - 24.0) * 0.45).clamp(0.0, 14.0);
+                let lo = (cur.floor() as isize - 1).max(0) as usize;
+                let hi = ((cur.ceil() as isize + 1).max(0) as usize).min(self.lines.len().saturating_sub(1));
 
                 for i in lo..=hi {
                     let diff = i as f32 - cur;
-                    let push = if diff.abs() > 0.15 {
-                        diff.signum() * wrap_pad * (diff.abs().min(1.0))
-                    } else {
-                        0.0
-                    };
-                    let off = diff * step_y + push;
-                    let cy = center_y + off;
-                    let edge = ((cy - 84.0) / 20.0).min(((h - 8.0) - cy) / 20.0).clamp(0.0, 1.0);
-                    if edge <= 0.01 {
+                    if diff.abs() > 1.48 {
                         continue;
                     }
-                    let near = (1.0 - (diff.abs())).clamp(0.0, 1.0);
-                    let font_sz = 13.0 + 4.0 * near;
-                    let alpha = (0.28 + 0.72 * near) * edge;
+                    let cy = center_y + diff * step_y;
+                    let slot_vis = (1.0 - (diff.abs() / 1.48)).clamp(0.0, 1.0);
+                    if slot_vis <= 0.02 {
+                        continue;
+                    }
+                    let near = (1.0 - diff.abs()).clamp(0.0, 1.0);
+                    let mut font_sz = 12.8 + 3.6 * near;
+                    let weight = if near > 0.45 { FontWeight::Bold } else { FontWeight::Medium };
+                    while font_sz > 11.8 && gfx.measure_text_width(&self.lines[i], font_sz, weight) > w - 42.0 {
+                        font_sz -= 0.5;
+                    }
+                    let alpha = (0.34 * slot_vis + 0.66 * near).clamp(0.0, 1.0);
                     surf.draw_text_centered(
                         gfx,
                         &self.lines[i],
                         21.0,
-                        cy - 26.0,
+                        cy - 18.0,
                         w - 42.0,
-                        52.0,
+                        36.0,
                         font_sz,
-                        FontWeight::Bold,
+                        weight,
                         TextAlign::Center,
                         Color::rgba(255, 255, 255, alpha),
-                        true,
+                        false,
                     );
                 }
             }

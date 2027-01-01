@@ -1,8 +1,8 @@
 {
     "version":  "0.1.0",
     "download_url":  "https://github.com/dexlabdev/DexNotch/releases/download/v0.1.0/DexNotch.exe",
-    "sha256":  "5d1b01ca12c0685b34f9a3aeab9b56a552979d571798d6dcfdd32293a62538e7",
-    "size_bytes":  862720,
-    "notes":  "Glowing Status Rings next to clock (Pomodoro, Water, Tasks), 1:1 Pomodoro layout, synced LRCLIB lyrics, Playlist Opener, Obsidian \u0026 Blue-Toggle Settings, and On-Air OTA updates.",
+    "sha256":  "c6230d6b2f662b12e162c5647388f72c09c51b508dabec3a31444abc77cf76e7",
+    "size_bytes":  860672,
+    "notes":  "Glowing Status Rings next to clock (Pomodoro, Water, Tasks), 1:1 Pomodoro layout, clean 3-line lyrics, symmetric Music Player, grey dock hover pill, Obsidian \u0026 Blue-Toggle Settings, and On-Air OTA updates.",
     "published_at":  "2027-01-01"
 }

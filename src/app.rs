@@ -555,7 +555,7 @@ impl DexNotchApp {
             if sel_active || ocr_active {
                 return (460.0, 210.0, 1.0, 1.0);
             }
-            let dots_h = if self.settings.page_icons && self.dots_hover { 28.0 } else { 0.0 };
+            let dots_h = if self.settings.page_icons && self.dots_hover { 10.0 } else { 0.0 };
             return match self.active_page {
                 PageId::Ask => {
                     if self.ask_translate_mode {
@@ -583,11 +583,11 @@ impl DexNotchApp {
                 }
                 PageId::Player if self.music_lyrics_split && self.settings.lyrics => {
                     let lyr_w = if !self.active_split_lyr_line.is_empty() {
-                        self.gfx.measure_text_width(&self.active_split_lyr_line, 16.4, FontWeight::Bold)
+                        self.gfx.measure_text_width(&self.active_split_lyr_line, 15.6, FontWeight::Bold)
                     } else {
                         0.0
                     };
-                    let dyn_w = (264.0 + lyr_w + 34.0).clamp(520.0, 688.0);
+                    let dyn_w = (274.0 + lyr_w + 56.0).clamp(560.0, 740.0);
                     (dyn_w, 172.0 + dots_h, floating, floating)
                 }
                 PageId::Todo if self.cal_open => (644.0, 199.0 + dots_h, floating, floating),
@@ -992,8 +992,8 @@ impl DexNotchApp {
             && self.settings.page_icons
             && !self.is_ask_overlay_active()
             && (dx - cx).abs() <= 170.0
-            && dy >= m.y + m.h - if self.dots_hover { 46.0 } else { 24.0 }
-            && dy <= m.y + m.h + 10.0;
+            && dy >= m.y + m.h - if self.dots_hover { 34.0 } else { 22.0 }
+            && dy <= m.y + m.h + 8.0;
         let inside = rect_contains(
             m.x - m.ear - 6.0,
             (m.y - 4.0).max(0.0),
@@ -1553,7 +1553,7 @@ impl DexNotchApp {
                 }
             }
 
-            if self.settings.status_ring != StatusRingMode::Off {
+            if has_ring_while_music {
                 draw_active_status_ring(
                     &self.surface,
                     &self.gfx,
